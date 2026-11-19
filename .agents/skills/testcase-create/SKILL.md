@@ -39,6 +39,7 @@ description: "自动化测试用例生成。单Skill直接执行全流程，生�
 | `aw/INDEX.md` | 功能速查表 |
 | `aw/{平台}/INDEX.md` | 平台已有AW资源详情 |
 | `config.yaml` | hooks 配置（setup/teardown 自动处理，支持按用户/平台精细控制） |
+| feature-map 根 `INDEX.md` | 界面知识入口：线图图例 + 应用×版本清单，据此定位功能点（路径见 `config.yaml` 的 `feature_map.path`，读取前先 `git -C <path> pull`） |
 
 ---
 
@@ -106,6 +107,18 @@ description: "自动化测试用例生成。单Skill直接执行全流程，生�
 | 其他UI描述 | UI | 默认UI操作 |
 
 **不明确时才询问**（如"portal设置"可能是API或UI）。
+
+#### 2.5 功能图谱查询（界面知识来源）
+
+从 `config.yaml` 的 `feature_map.path` 读图谱仓库（先 `git -C <path> pull`）：
+
+1. 读根 `INDEX.md`（含线图图例）→ 确定应用与版本：用户指明版本用之；未指明用「最新」行；**版本不存在 → 告知并请用户确认**
+2. 读 `pages/{应用}/{版本}/INDEX.md` → 按测试步骤关键词（含英文别名）匹配功能点条目
+3. 读取命中的条目（通常 1~2 个），提取：
+   - 线图控件文字（截图原文）→ AW 的 `ocr_click`/`ocr_input`/`ocr_assert` 文本
+   - `⟨名⟩` 图标 → 条目「图标」清单模板路径 → AW 用 `image_click(<路径>)`
+   - 页面流转 → 步骤编排顺序
+4. **硬规则：图谱查不到的功能点 → 输出「图谱未收录：xxx」并向用户确认操作方式，禁止编造步骤**
 
 ---
 
@@ -424,6 +437,7 @@ class TestClass:
 4. **需要AW时调用 testcase-aw**：AW操作专用Skill
 5. **遵循命名规范**：详见AGENTS.md
 6. **多用户 hooks 精细控制**：不同用户/端需要不同 setup/teardown 时，用 `@pytest.mark.hooks(userA=..., userB=...)` 或平台键。
+7. **界面知识以功能图谱为准**：控件文字、图标模板、页面流转从图谱条目取，OCR/图像参数不凭常识编造；图谱未收录时询问用户而非编造
 
 ---
 

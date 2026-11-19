@@ -38,7 +38,8 @@ description: "自动化测试用例生成。单Skill直接执行全流程，生�
 | `AGENTS.md` | 架构、命名规范、编码约定、并行执行模式 |
 | `aw/INDEX.md` | 功能速查表 |
 | `aw/{平台}/INDEX.md` | 平台已有AW资源详情 |
-| `config.yaml` | hooks配置（setup/teardown自动处理） |
+| `config.yaml` | hooks 配置（setup/teardown 自动处理，支持按用户/平台精细控制） |
+| feature-map 根 `INDEX.md` | 界面知识入口：线图图例 + 应用×版本清单，据此定位功能点（路径见 `config.yaml` 的 `feature_map.path`，读取前先 `git -C <path> pull`） |
 
 ---
 
@@ -106,6 +107,18 @@ description: "自动化测试用例生成。单Skill直接执行全流程，生�
 | 其他UI描述 | UI | 默认UI操作 |
 
 **不明确时才询问**（如"portal设置"可能是API或UI）。
+
+#### 2.5 功能图谱查询（界面知识来源）
+
+从 `config.yaml` 的 `feature_map.path` 读图谱仓库（先 `git -C <path> pull`）：
+
+1. 读根 `INDEX.md`（含线图图例）→ 确定应用与版本：用户指明版本用之；未指明用「最新」行；**版本不存在 → 告知并请用户确认**
+2. 读 `pages/{应用}/{版本}/INDEX.md` → 按测试步骤关键词（含英文别名）匹配功能点条目
+3. 读取命中的条目（通常 1~2 个），提取：
+   - 线图控件文字（截图原文）→ AW 的 `ocr_click`/`ocr_input`/`ocr_assert` 文本
+   - `⟨名⟩` 图标 → 条目「图标」清单模板路径 → AW 用 `image_click(<路径>)`
+   - 页面流转 → 步骤编排顺序
+4. **硬规则：图谱查不到的功能点 → 输出「图谱未收录：xxx」并向用户确认操作方式，禁止编造步骤**
 
 ---
 
@@ -233,6 +246,13 @@ Skill(skill="testcase-aw", args="需要新建 {业务}AW，{平台}端")
 - setup: start_app（自动执行，无需编写）
 - teardown: stop_app（自动执行，无需编写）
 
+## hooks 控制说明（多用户/多端场景）
+- setup/teardown 由 hooks 自动处理
+- 可在 `@pytest.mark.hooks` 中按 `userA`/`userB` 或 `windows`/`mac` 精细控制
+- 优先级：平台默认 → 全局 hooks → 平台键 → 用户键
+- `userA` 不影响 `userA_api`；改 API 需写 `userA_api=...` 或 `api=...`
+- 未知 user 键会直接 fail
+
 ## 相似用例复用
 - 复用 test_login_001.py 的登录流程引用模式
 ```
@@ -323,9 +343,11 @@ class TestClass:
 | 导入顺序 | pytest → 项目模块 | `import pytest` 然后 `from common.parallel import parallel` |
 | 用户标记 | `@pytest.mark.users()` | `{"userA": "web", "userB": "web"}` |
 | API用户 | 自动创建 `_api` 实例 | `userA_api = users["userA_api"]` |
+| hooks 控制 | 多用户可按 user/platform 精细控制 | `@pytest.mark.hooks(userA={"setup": ["+login"]})` |
 | 步骤注释 | 每个步骤标注编号 | `# 步骤 1: 并行登录` |
 | 并行操作 | `with parallel():` 包裹 | 并行登录等无依赖操作 |
 | 断言时机 | 跨用户依赖的断言放块外（避免时序竞态） | 先操作后断言 |
+| sleep 等待 | 用例中固定等待用 `time.sleep(x)` | `import time; time.sleep(3)` |
 
 #### 6.4 生成AW代码（需要时）
 
@@ -358,9 +380,13 @@ class TestClass:
 
 **遗漏时自动补充**。
 
-#### 7.2 hooks 冲突验证
+#### 7.2 hooks 冲突验证（支持多用户精细控制）
 
 检查测试代码中的清理操作是否与 `config.yaml` 的 `hooks.teardown` 配置重复，重复则移除并标注 `# 已由 hooks.teardown 自动处理`。
+
+**多用户场景额外检查**：
+- 清理操作是否与 `userX` / `platformY` 键的 teardown 冲突（例如写了 `userA.do_stop_app()` 但 `userA` 声明了 `teardown: ["-stop_app"]`）
+- 若用例需要不同用户执行不同 setup/teardown，应在 `@pytest.mark.hooks` 中使用 `userA=...` / `userB=...` 或平台键，而不是在测试方法里手写清理
 
 #### 7.3 编码规范验证
 
@@ -386,6 +412,7 @@ class TestClass:
 ✅ 复查通过
 - 步骤覆盖：{N}/{N} 用户STEP全部覆盖
 - hooks冲突：无重复清理操作
+- hooks 控制：多用户差异已用 user/platform 键声明（如有）
 - 编码规范：命名、格式符合AGENTS.md
 - 平台索引：已同步更新
 ```
@@ -395,6 +422,7 @@ class TestClass:
 ⚠️ 发现问题，已修正：
 - 遗漏STEP 3断言 → 已补充 should_xxx_success()
 - hooks冲突：user.stop_app() 与 teardown.stop_app 重复 → 已移除
+- 多用户 hooks 误用全局 -stop_app → 已改为 userB={"teardown": ["-stop_app"]}
 - 文件命名不规范 → 已修正为 test_xxx_001.py
 - 平台索引未更新 → 已补充XxxAW记录
 ```
@@ -403,11 +431,13 @@ class TestClass:
 
 ## 核心原则
 
-1**优先复用相似用例**：查平台索引前先查同目录用例
-2**用户评审前置**：生成代码前必须让用户确认计划
-3**生成后复查**：步骤覆盖、编码规范、平台索引同步
-4**需要AW时调用 testcase-aw**：AW操作专用Skill
-5**遵循命名规范**：详见AGENTS.md
+1. **优先复用相似用例**：查平台索引前先查同目录用例
+2. **用户评审前置**：生成代码前必须让用户确认计划
+3. **生成后复查**：步骤覆盖、编码规范、平台索引同步
+4. **需要AW时调用 testcase-aw**：AW操作专用Skill
+5. **遵循命名规范**：详见AGENTS.md
+6. **多用户 hooks 精细控制**：不同用户/端需要不同 setup/teardown 时，用 `@pytest.mark.hooks(userA=..., userB=...)` 或平台键。
+7. **界面知识以功能图谱为准**：控件文字、图标模板、页面流转从图谱条目取，OCR/图像参数不凭常识编造；图谱未收录时询问用户而非编造
 
 ---
 

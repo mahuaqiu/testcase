@@ -63,3 +63,8 @@ hooks:
 testagent:
   connect_timeout: 15  # TCP 连接超时（秒）
   read_timeout: 125    # 读取响应超时（秒）
+
+# 功能图谱仓库（AI 生成用例/AW 时查询界面知识：控件原文/图标模板/页面流转）
+feature_map:
+  path: "D:\\code\\feature-map"   # 本地克隆路径，消费前先 git pull
+  default_version: "latest"       # 测试输入未指明版本时，用根 INDEX 标注的最新版本
