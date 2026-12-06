@@ -2,6 +2,7 @@
 """区域配置管理器（单例模式）。"""
 
 import os
+import threading
 from typing import Any, Dict, List, Optional
 import yaml
 
@@ -19,6 +20,7 @@ class RegionManager:
 
     _instance: Optional["RegionManager"] = None
     _configs: Dict[str, Dict[str, List[int]]] = {}  # {platform: {name: [x1,y1,x2,y2]}}
+    _instance_lock = threading.RLock()
 
     def __new__(cls):
         """阻止直接实例化，必须通过 get_instance() 获取单例。"""
@@ -29,16 +31,19 @@ class RegionManager:
     @classmethod
     def get_instance(cls) -> "RegionManager":
         """获取单例实例。"""
-        if cls._instance is None:
-            cls._instance = cls()
-            cls._instance._load_all()
-        return cls._instance
+        with cls._instance_lock:
+            if cls._instance is None:
+                instance = cls()
+                instance._load_all()
+                cls._instance = instance
+            return cls._instance
 
     @classmethod
     def reload(cls) -> None:
         """重新加载所有配置（测试或热更新时使用）。"""
-        cls._instance = None
-        cls._configs = {}
+        with cls._instance_lock:
+            cls._instance = None
+            cls._configs = {}
 
     def _load_all(self) -> None:
         """加载所有平台的区域配置。"""

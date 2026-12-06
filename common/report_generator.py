@@ -90,6 +90,8 @@ class HTMLReportGenerator:
                 cleaned[key] = "[截图数据]"
             elif key == "ocr_info":
                 continue  # OCR 结果单独渲染为 chips
+            elif key == "diagnostic":
+                continue  # 查找诊断单独渲染
             elif key == "actions" and isinstance(value, list):
                 cleaned[key] = []
                 for action in value:
@@ -100,6 +102,8 @@ class HTMLReportGenerator:
                                 clean_action[ak] = "[截图数据]"
                             elif ak == "output" and isinstance(av, str) and len(av) > 500:
                                 clean_action[ak] = "[输出数据]"
+                            elif ak == "diagnostic":
+                                continue
                             else:
                                 clean_action[ak] = av
                         cleaned[key].append(clean_action)
@@ -154,7 +158,7 @@ class HTMLReportGenerator:
         return labels.get(value.lower(), value or "未知设备")
 
     @staticmethod
-    def _format_value_for_display(value: Any, max_len: int = 5000) -> str:
+    def _format_value_for_display(value: Any, max_len: int = 10000) -> str:
         """将请求或响应值格式化为便于阅读的文本。"""
         if isinstance(value, (dict, list, tuple)):
             try:
@@ -487,7 +491,9 @@ class HTMLReportGenerator:
         if not success:
             error_msg = result.get("error", "")
             if error_msg:
-                clean_err = HTMLReportGenerator._clean_text_for_display(str(error_msg))
+                clean_err = HTMLReportGenerator._format_value_for_display(
+                    HTMLReportGenerator._clean_text_for_display(str(error_msg))
+                )
                 rid = f'<div class="rid">request_id: {_esc(request_id)}</div>' if request_id else ""
                 error_type = result.get("error_type", "")
                 badge = ""
@@ -551,11 +557,23 @@ class HTMLReportGenerator:
         if kv_parts:
             parts.append(f'<div class="kv">{"".join(kv_parts)}</div>')
 
+        diagnostic = result.get("diagnostic")
+        if isinstance(diagnostic, dict) and diagnostic:
+            display_diagnostic = dict(diagnostic)
+            if not success:
+                display_diagnostic.pop("message", None)
+            diagnostic_text = HTMLReportGenerator._format_value_for_display(display_diagnostic)
+            parts.append(
+                '<div class="detail-block"><div class="k">查找诊断</div>'
+                f'<pre class="v code-block">{_esc(diagnostic_text)}</pre></div>'
+            )
+
         # OCR 识别结果：有数据即显示（不再按方法名白名单门控）
         # 失败时标签按已批准效果图：文本类 ocr_* 方法显示"屏幕实际识别到"；
         # 空识别提示仅对 find 类方法显示，避免 click/assert 等普通失败误标。
         ocr_info = result.get("ocr_info", [])
-        is_find_method = str(log.get("method", "")).startswith(("ocr_", "image_"))
+        method_name = str(log.get("method", ""))
+        is_find_method = method_name.startswith(("ocr_", "image_"))
         if isinstance(ocr_info, list) and ocr_info:
             chips = []
             for item in ocr_info:
@@ -571,7 +589,16 @@ class HTMLReportGenerator:
                 label = "屏幕实际识别到" if (not success and str(log.get("method", "")).startswith("ocr_")) else "OCR 识别结果"
                 parts.append(f'<div class="ocr-box"><div class="k">{label}</div><div>{"".join(chips)}</div></div>')
         elif not success and is_find_method:
-            parts.append('<div class="ocr-box"><div class="k">OCR 识别结果</div><div class="ocr-empty-hint">OCR 未识别到任何文字</div></div>')
+            error_type = result.get("error_type", "")
+            hint = (
+                "OCR 服务未返回识别结果"
+                if error_type in ("OCR服务错误", "OCR请求失败")
+                else "OCR 未识别到任何文字"
+            )
+            parts.append(
+                f'<div class="ocr-box"><div class="k">OCR 识别结果</div>'
+                f'<div class="ocr-empty-hint">{hint}</div></div>'
+            )
 
         # 截图（失败时）；同时检查 region_screenshot（区域截图）
         if not success:

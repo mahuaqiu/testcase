@@ -435,14 +435,14 @@ class BaseApiAW(BaseAW):
                     method=f"{method}_retry_after_401_or_403_{retry_reason}",
                     args=log_args,
                     success=success,
-                    result={"status_code": response.status_code, "body": response.text[:500]},
+                    result={"status_code": response.status_code, "body": response.text},
                     duration_ms=duration_ms,
                     parent_aw=parent_aw, parent_call_id=parent_call_id, parent_display=parent_display,
                     request_id=request_id,  # 请求头 x-request-id，可关联平台侧日志
                 )
 
                 if not success:
-                    raise ApiError(method, response.status_code, response.text[:200])
+                    raise ApiError(method, response.status_code, response.text)
 
                 return response
 
@@ -458,14 +458,14 @@ class BaseApiAW(BaseAW):
                 method=method,
                 args=log_args,
                 success=success,
-                result={"status_code": response.status_code, "body": response.text[:500]},
+                result={"status_code": response.status_code, "body": response.text},
                 duration_ms=duration_ms,
                 parent_aw=parent_aw, parent_call_id=parent_call_id, parent_display=parent_display,
                 request_id=request_id,  # 请求头 x-request-id，可关联平台侧日志
             )
 
             if not success:
-                raise ApiError(method, response.status_code, response.text[:200])
+                raise ApiError(method, response.status_code, response.text)
 
             return response
 

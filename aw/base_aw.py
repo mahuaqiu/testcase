@@ -613,6 +613,8 @@ class BaseAW:
         if action_result.get("error_type"):
             # 失败类型（worker 生成或本地"文件缺失"），报告据此渲染类型徽章
             full_result["error_type"] = action_result["error_type"]
+        if action_result.get("diagnostic"):
+            full_result["diagnostic"] = action_result["diagnostic"]
         if request_id:
             # 携带 request_id，失败时随 AWError 透传给业务方法日志
             full_result["request_id"] = request_id
@@ -1155,6 +1157,12 @@ class BaseAW:
         }
         if "ocr_info" in action_result:
             full_result["ocr_info"] = action_result["ocr_info"]
+        if action_result.get("error"):
+            full_result["error"] = action_result["error"]
+        if action_result.get("error_type"):
+            full_result["error_type"] = action_result["error_type"]
+        if action_result.get("diagnostic"):
+            full_result["diagnostic"] = action_result["diagnostic"]
 
         user_id = self.user.user_id if self.user else ""
         user_account = self.user.account if self.user else ""
