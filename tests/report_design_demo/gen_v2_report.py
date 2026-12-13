@@ -29,9 +29,9 @@ def make_png_base64(r, g, b, w=320, h=200):
 SHOT_A = make_png_base64(180, 200, 230)
 SHOT_B = make_png_base64(230, 190, 190)
 
-U_A = {"user_id": "userA", "user_name": "张三", "user_account": "138****2211", "user_ip": "10.8.3.21"}
-U_B = {"user_id": "userB", "user_name": "李四", "user_account": "139****8822", "user_ip": "10.8.3.35"}
-U_API = {"user_id": "userA_api", "user_name": "张三", "user_account": "138****2211", "user_ip": ""}
+U_A = {"user_key": "userA", "user_name": "张三", "user_account": "138****2211", "user_ip": "10.8.3.21"}
+U_B = {"user_key": "userB", "user_name": "李四", "user_account": "139****8822", "user_ip": "10.8.3.35"}
+U_API = {"user_key": "userA_api", "user_name": "张三", "user_account": "138****2211", "user_ip": ""}
 
 logs = []
 
@@ -119,7 +119,7 @@ aw("14:03:51.600", "EnterpriseWaitRoomAW", "should_in_waitingroom", U_B, success
    result={"status": "failed", "error": "AWError: ocr_assert 执行失败"})
 
 # 另一用户的失败截图（screenshot 类型 → 末尾截图区）
-logs.append({"time": "14:03:52.000", "type": "screenshot", "user_id": "userA", "base64": SHOT_A})
+logs.append({"time": "14:03:52.000", "type": "screenshot", "user_key": "userA", "base64": SHOT_A})
 
 # ── 阶段：teardown ──
 logs.append({"time": "14:03:52.100", "type": "step", "step": "Teardown · 清理会议与用户资源", "detail": ""})

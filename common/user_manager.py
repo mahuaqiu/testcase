@@ -25,7 +25,7 @@ class UserResource:
     存储单个用户的所有资源信息。
 
     Attributes:
-        user_id: 用户标识，如 userA、userB。
+        user_key: 用户标识，如 userA、userB。
         platform: 平台类型，如 web、windows、mac、ios、android。
         ip: 机器 IP 地址。
         port: Worker 端口。
@@ -38,7 +38,7 @@ class UserResource:
         extra: 扩展信息字典。
     """
 
-    user_id: str
+    user_key: str
     platform: str
     ip: str
     port: int
@@ -147,16 +147,16 @@ class UserManager:
         Raises:
             UserManagerError: mock_users 中未配置对应用户时抛出。
         """
-        for user_id, platform in users.items():
-            if user_id not in self._mock_users:
+        for user_key, platform in users.items():
+            if user_key not in self._mock_users:
                 raise UserManagerError(
-                    f"本地调试模式：mock_users 中未配置用户 '{user_id}'，"
+                    f"本地调试模式：mock_users 中未配置用户 '{user_key}'，"
                     f"请在 config.yaml 的 resource_manager.mock_users 中添加"
                 )
 
-            mock_data = self._mock_users[user_id]
-            self._resources[user_id] = UserResource(
-                user_id=user_id,
+            mock_data = self._mock_users[user_key]
+            self._resources[user_key] = UserResource(
+                user_key=user_key,
                 platform=platform,
                 ip=mock_data.get("ip", "127.0.0.1"),
                 port=mock_data.get("port", 8080),
@@ -256,7 +256,7 @@ class UserManager:
         resources_data = data.get("data", {})
         # 保存原始响应中的机器 ID（用于 keepalive 和 release）
         self._raw_resources = {
-            user_id: user_data for user_id, user_data in resources_data.items()
+            user_key: user_data for user_key, user_data in resources_data.items()
         }
 
         # 解析响应
@@ -265,12 +265,12 @@ class UserManager:
             "id", "ip", "port", "device_type", "device_sn",
             "account", "password", "name", "type", "extra"
         }
-        for user_id, user_data in resources_data.items():
+        for user_key, user_data in resources_data.items():
             # 收集未知字段到 extra（如 email、department 等）
             extra = {k: v for k, v in user_data.items() if k not in known_fields}
-            self._resources[user_id] = UserResource(
-                user_id=user_id,
-                platform=user_data.get("device_type", users.get(user_id, "")),
+            self._resources[user_key] = UserResource(
+                user_key=user_key,
+                platform=user_data.get("device_type", users.get(user_key, "")),
                 ip=user_data.get("ip", ""),
                 port=user_data.get("port", 8080),
                 device_id=user_data.get("device_sn", ""),  # iOS/Android 设备 ID
@@ -313,11 +313,11 @@ class UserManager:
             self._resources.clear()
             self._raw_resources.clear()
 
-    def get_user(self, user_id: str) -> UserResource:
+    def get_user(self, user_key: str) -> UserResource:
         """获取指定用户的资源信息。
 
         Args:
-            user_id: 用户标识，如 userA、userB。
+            user_key: 用户标识，如 userA、userB。
 
         Returns:
             UserResource 实例。
@@ -325,64 +325,64 @@ class UserManager:
         Raises:
             UserManagerError: 用户资源不存在时抛出。
         """
-        if user_id not in self._resources:
-            raise UserManagerError(f"用户资源不存在: {user_id}")
-        return self._resources[user_id]
+        if user_key not in self._resources:
+            raise UserManagerError(f"用户资源不存在: {user_key}")
+        return self._resources[user_key]
 
-    def get_account(self, user_id: str) -> str:
+    def get_account(self, user_key: str) -> str:
         """获取指定用户的账号。
 
         Args:
-            user_id: 用户标识。
+            user_key: 用户标识。
 
         Returns:
             账号字符串。
         """
-        return self.get_user(user_id).account
+        return self.get_user(user_key).account
 
-    def get_password(self, user_id: str) -> str:
+    def get_password(self, user_key: str) -> str:
         """获取指定用户的密码。
 
         Args:
-            user_id: 用户标识。
+            user_key: 用户标识。
 
         Returns:
             密码字符串。
         """
-        return self.get_user(user_id).password
+        return self.get_user(user_key).password
 
-    def get_platform(self, user_id: str) -> str:
+    def get_platform(self, user_key: str) -> str:
         """获取指定用户的平台类型。
 
         Args:
-            user_id: 用户标识。
+            user_key: 用户标识。
 
         Returns:
             平台类型字符串。
         """
-        return self.get_user(user_id).platform
+        return self.get_user(user_key).platform
 
-    def get_ip(self, user_id: str) -> str:
+    def get_ip(self, user_key: str) -> str:
         """获取指定用户的机器 IP。
 
         Args:
-            user_id: 用户标识。
+            user_key: 用户标识。
 
         Returns:
             IP 地址字符串。
         """
-        return self.get_user(user_id).ip
+        return self.get_user(user_key).ip
 
-    def has_user(self, user_id: str) -> bool:
+    def has_user(self, user_key: str) -> bool:
         """检查用户资源是否存在。
 
         Args:
-            user_id: 用户标识。
+            user_key: 用户标识。
 
         Returns:
             存在返回 True，否则返回 False。
         """
-        return user_id in self._resources
+        return user_key in self._resources
 
     def get_raw_resources(self) -> Dict[str, Any]:
         """获取原始资源响应（用于 keepalive 和 release）。

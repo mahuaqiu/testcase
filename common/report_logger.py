@@ -24,7 +24,7 @@ class ReportLogger:
 
     # 不显示的参数名（内部参数或 base64）
     _HIDDEN_ARGS = {
-        "platform", "user_id", "user_account", "user_name",
+        "platform", "user_key", "user_account", "user_name",
         "target_image", "image_base64", "screenshot"
     }
 
@@ -119,7 +119,7 @@ class ReportLogger:
         self,
         message: str,
         aw_name: str = "",
-        user_id: str = "",
+        user_key: str = "",
         user_account: str = "",
         user_name: str = "",
         user_ip: str = "",
@@ -134,7 +134,7 @@ class ReportLogger:
         Args:
             message: 要展示的日志内容。
             aw_name: 当前 AW 类名。
-            user_id: 用户标识。
+            user_key: 用户标识。
             user_account: 用户账号。
             user_name: 用户姓名。
             user_ip: Worker IP 地址。
@@ -153,7 +153,7 @@ class ReportLogger:
             "message": str(message),
             "level": level if level in ("info", "warning", "error") else "info",
             "args": {
-                "user_id": user_id,
+                "user_key": user_key,
                 "user_account": user_account,
                 "user_name": user_name,
                 "user_ip": user_ip,
@@ -268,22 +268,22 @@ class ReportLogger:
                 "duration_ms": duration_ms
             })
 
-    def log_screenshot(self, user_id: str, base64_data: str) -> None:
+    def log_screenshot(self, user_key: str, base64_data: str) -> None:
         """记录失败截图（base64）。"""
         with self._lock:
             self._logs.append({
                 "time": datetime.now().strftime("%H:%M:%S.%f")[:-3],
                 "type": "screenshot",
-                "user_id": user_id,
+                "user_key": user_key,
                 "base64": base64_data
             })
 
-    def log_error(self, error: str, user_id: Optional[str] = None) -> None:
+    def log_error(self, error: str, user_key: Optional[str] = None) -> None:
         """记录错误信息。
 
         Args:
             error: 错误信息。
-            user_id: 报错用户ID（可选，用于报告跟随用户显示）。
+            user_key: 报错用户键（可选，用于报告跟随用户显示）。
         """
         with self._lock:
             log_entry = {
@@ -291,8 +291,8 @@ class ReportLogger:
                 "type": "error",
                 "error": error
             }
-            if user_id:
-                log_entry["user_id"] = user_id
+            if user_key:
+                log_entry["user_key"] = user_key
             self._logs.append(log_entry)
 
     def get_logs(self) -> List[Dict[str, Any]]:
@@ -312,7 +312,7 @@ class ReportLogger:
     def is_api_failure(self) -> bool:
         """判断失败是否来自 API AW。
 
-        通过检查失败 AW 调用的 user_id 是否以 _api 结尾来判断。
+        通过检查失败 AW 调用的 user_key 是否以 _api 结尾来判断。
 
         Returns:
             True 表示 API AW 失败，False 表示普通 AW 失败或无失败。
@@ -321,5 +321,5 @@ class ReportLogger:
             if not self._last_failed_aw:
                 return False
             args = self._last_failed_aw.get("args", {})
-            user_id = args.get("user_id", "")
-            return user_id.endswith("_api")
+            user_key = args.get("user_key", "")
+            return user_key.endswith("_api")

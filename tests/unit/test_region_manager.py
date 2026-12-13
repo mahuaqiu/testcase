@@ -23,7 +23,7 @@ class FakeUser:
     """最小 user 替身，提供 _resolve_region 与 self.log() 需要的字段。"""
 
     platform = "web"
-    user_id = "u-1"
+    user_key = "u-1"
     account = "acc-1"
     name = "tester"
     ip = "127.0.0.1"

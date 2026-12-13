@@ -137,9 +137,9 @@ def users(request) -> Dict[str, User]:
         logger.log_step("申请用户资源", json.dumps(raw_resources, indent=2, ensure_ascii=False))
 
         # 创建 User 实例
-        for user_id, resource in resources.items():
+        for user_key, resource in resources.items():
             user = User(
-                user_id=user_id,
+                user_key=user_key,
                 platform=resource.platform,
                 ip=resource.ip,
                 port=resource.port,
@@ -149,12 +149,12 @@ def users(request) -> Dict[str, User]:
                 name=resource.name,
                 **resource.extra
             )
-            user_instances[user_id] = user
+            user_instances[user_key] = user
 
             # 支持 _api 后缀：创建同一账号的 API 实例
-            api_user_id = f"{user_id}_api"
+            api_user_key = f"{user_key}_api"
             api_user = User(
-                user_id=api_user_id,
+                user_key=api_user_key,
                 platform="api",
                 ip=resource.ip,
                 port=resource.port,
@@ -162,18 +162,18 @@ def users(request) -> Dict[str, User]:
                 account=resource.account,
                 password=resource.password,
                 name=resource.name,
-                _ui_user_id=user_id,  # 关联 UI User
+                _ui_user_key=user_key,  # 关联 UI User
                 **resource.extra
             )
-            user_instances[api_user_id] = api_user
+            user_instances[api_user_key] = api_user
 
         # 创建伴生平台 User：复用主用户资源（同机器同 worker 同账号），
         # 不额外申请机器、不生成 _api 用户
-        for main_user_id, companion_platform in companions.items():
-            resource = resources[main_user_id]
-            companion_id = f"{main_user_id}_{companion_platform}"
+        for main_user_key, companion_platform in companions.items():
+            resource = resources[main_user_key]
+            companion_id = f"{main_user_key}_{companion_platform}"
             companion = User(
-                user_id=companion_id,
+                user_key=companion_id,
                 platform=companion_platform,
                 ip=resource.ip,
                 port=resource.port,
@@ -187,8 +187,8 @@ def users(request) -> Dict[str, User]:
             user_instances[companion_id] = companion
 
         # 设置 API User 的 user_instances 引用
-        for user_id, user in user_instances.items():
-            if user_id.endswith("_api"):
+        for user_key, user in user_instances.items():
+            if user_key.endswith("_api"):
                 user._user_instances_ref = user_instances
 
         # 启动保活（远程模式）——只对平台实际返回的机器；
@@ -196,10 +196,10 @@ def users(request) -> Dict[str, User]:
         rm_config = config.get("resource_manager", {})
         base_url = rm_config.get("base_url", "")
         if base_url:
-            for user_id, resource_data in _build_keepalive_resources(user_instances, raw_resources).items():
+            for user_key, resource_data in _build_keepalive_resources(user_instances, raw_resources).items():
                 keepalive = KeepAliveManager(base_url, rm_config.get("timeout", 30))
-                keepalive.start({user_id: resource_data})
-                _keepalive_managers[user_id] = keepalive
+                keepalive.start({user_key: resource_data})
+                _keepalive_managers[user_key] = keepalive
 
         # 执行 setup hooks
         hooks_config = config.get("hooks", {})
@@ -225,27 +225,27 @@ def users(request) -> Dict[str, User]:
         # 逐用户解析最终 hooks；解析出的 app_type 挂到 User 属性，
         # 用例与 AW（含 hook 方法）均通过 user.app_type 读取
         final_hooks_map: Dict[str, Dict[str, Any]] = {}
-        for user_id, user in user_instances.items():
-            final_hooks = _resolve_final_hooks(user, user_id, hooks_config, conftest_hook_layers, case_hooks)
-            final_hooks_map[user_id] = final_hooks
+        for user_key, user in user_instances.items():
+            final_hooks = _resolve_final_hooks(user, user_key, hooks_config, conftest_hook_layers, case_hooks)
+            final_hooks_map[user_key] = final_hooks
             user.app_type = final_hooks.get("app_type")
 
-        for user_id, user in user_instances.items():
-            final_hooks = final_hooks_map[user_id]
+        for user_key, user in user_instances.items():
+            final_hooks = final_hooks_map[user_key]
             # 伴生用户 setup hooks 懒执行：首次取 AW 方法时才触发，
             # 用例未涉及伴生端则全程不执行
             if user._is_companion:
                 setup_hooks = final_hooks.get("setup", [])
                 if setup_hooks:
                     user.set_deferred_setup(
-                        lambda u=user, hooks=setup_hooks, uid=user_id:
+                        lambda u=user, hooks=setup_hooks, uid=user_key:
                             _execute_deferred_setup(u, hooks, uid)
                     )
                 continue
             try:
                 _execute_hooks(
                     user, final_hooks.get("setup", []), hook_type="setup",
-                    user_id=user_id,
+                    user_key=user_key,
                 )
             except HookFailureError as e:
                 setup_failed = True
@@ -270,7 +270,7 @@ def users(request) -> Dict[str, User]:
                 )
 
             # 停止保活
-            for user_id, keepalive in _keepalive_managers.items():
+            for user_key, keepalive in _keepalive_managers.items():
                 keepalive.stop()
             _keepalive_managers.clear()
 
@@ -291,7 +291,7 @@ def users(request) -> Dict[str, User]:
         teardown_failed = teardown_error is not None
 
         # 停止保活
-        for user_id, keepalive in _keepalive_managers.items():
+        for user_key, keepalive in _keepalive_managers.items():
             keepalive.stop()
         _keepalive_managers.clear()
 
@@ -318,7 +318,7 @@ def pytest_runtest_makereport(item, call):
             "passed": report.passed,
             "failed": report.failed,
             "error_msg": str(report.longrepr) if report.failed else "",
-            "error_user_id": "",
+            "error_user_key": "",
             "suppress_error_box": False,
         }
 
@@ -335,18 +335,18 @@ def pytest_runtest_makereport(item, call):
                     error_screenshot = result.get("error_screenshot", "")
                     if error_screenshot and len(error_screenshot) > 100:
                         args = log_entry.get("args", {})
-                        user_id = args.get("user_id", "")
-                        if user_id:
-                            users_with_screenshot.add(user_id)
+                        user_key = args.get("user_key", "")
+                        if user_key:
+                            users_with_screenshot.add(user_key)
 
             # 只对没有截图的用户补充截图
-            for user_id, user in users.items():
-                if user_id.endswith("_api"):
+            for user_key, user in users.items():
+                if user_key.endswith("_api"):
                     continue
                 # 伴生用户与主用户同一台机器，主用户截图已覆盖同一桌面
                 if getattr(user, "_is_companion", False):
                     continue
-                if user_id in users_with_screenshot:
+                if user_key in users_with_screenshot:
                     continue  # 已有失败截图，跳过
 
                 try:
@@ -356,7 +356,7 @@ def pytest_runtest_makereport(item, call):
                         screenshot_kwargs["level"] = "system"
                     base64_data = user.screenshot(**screenshot_kwargs)
                     if base64_data:
-                        logger.log_screenshot(user_id, base64_data)
+                        logger.log_screenshot(user_key, base64_data)
                 except Exception:
                     pass
 
@@ -392,9 +392,9 @@ def _record_test_failure(
     if parallel_errors:
         for error in parallel_errors:
             action = getattr(error, "action", None)
-            user_id = getattr(action, "user_id", "") if action else ""
-            logger.log_error(str(error), user_id=user_id or None)
-        return {"error_user_id": "", "suppress_error_box": True}
+            user_key = getattr(action, "user_key", "") if action else ""
+            logger.log_error(str(error), user_key=user_key or None)
+        return {"error_user_key": "", "suppress_error_box": True}
 
     # 只有当前异常确实从 AW 包装器抛出时，才沿用失败 AW 的用户归属。
     # 避免测试先捕获 AW 异常、随后直接 assert 时误绑到历史失败用户。
@@ -411,12 +411,12 @@ def _record_test_failure(
         traceback = traceback.tb_next
 
     last_failed = logger.get_last_failed_aw() if originates_from_aw else None
-    error_user_id = (
-        last_failed.get("args", {}).get("user_id", "") if last_failed else ""
+    error_user_key = (
+        last_failed.get("args", {}).get("user_key", "") if last_failed else ""
     )
-    logger.log_error(error_text, user_id=error_user_id or None)
+    logger.log_error(error_text, user_key=error_user_key or None)
     return {
-        "error_user_id": error_user_id,
+        "error_user_key": error_user_key,
         "suppress_error_box": False,
     }
 
@@ -494,7 +494,7 @@ def _get_conftest_hook_layers(node) -> list:
 
 def _resolve_final_hooks(
     user: User,
-    user_id: str,
+    user_key: str,
     hooks_config: Dict[str, Any],
     conftest_hook_layers: list,
     case_hooks: Dict[str, Any],
@@ -513,7 +513,7 @@ def _resolve_final_hooks(
 
     Args:
         user: User 实例。
-        user_id: 用户 ID。
+        user_key: 用户键。
         hooks_config: config.yaml 的 hooks 段。
         conftest_hook_layers: 目录 conftest hooks 层列表（远→近）。
         case_hooks: 用例 @pytest.mark.hooks 标记。
@@ -526,11 +526,11 @@ def _resolve_final_hooks(
     base = HooksResolver.resolve(user.platform, hooks_config)
     for layer in conftest_hook_layers:
         base = HooksResolver.apply_case(
-            base, layer, known_platforms, platform=user.platform, user_id=user_id
+            base, layer, known_platforms, platform=user.platform, user_key=user_key
         )
     return HooksResolver.apply_case(
         base, case_hooks, known_platforms,
-        platform=user.platform, user_id=user_id, teardown_prepend=True,
+        platform=user.platform, user_key=user_key, teardown_prepend=True,
     )
 
 
@@ -583,18 +583,18 @@ def _build_report_user_details(user_instances: Dict[str, User]) -> Dict[str, Dic
     """构建报告用户明细，过滤未使用的 api 用户与伴生用户。
 
     Args:
-        user_instances: 用户 ID 到 User 实例的映射。
+        user_instances: 用户键到 User 实例的映射。
 
     Returns:
         报告 user_details 字典。
     """
     report_user_details = {}
-    for user_id, user in user_instances.items():
+    for user_key, user in user_instances.items():
         is_api = user.platform == "api"
         is_companion = getattr(user, "_is_companion", False)
         if (is_api or is_companion) and not user._used:
             continue
-        report_user_details[user_id] = {
+        report_user_details[user_key] = {
             "name": user.name,
             "ip": user.ip,
             "account": user.account,
@@ -615,20 +615,20 @@ def _build_keepalive_resources(
     伴生用户未申请机器、api 用户不在申请响应中，天然被排除。
 
     Args:
-        user_instances: 用户 ID 到 User 实例的映射。
+        user_instances: 用户键到 User 实例的映射。
         raw_resources: 平台申请响应的原始资源字典。
 
     Returns:
-        {user_id: 原始机器资源} 字典。
+        {user_key: 原始机器资源} 字典。
     """
     return {
-        user_id: raw_resources[user_id]
-        for user_id in user_instances
-        if user_id in raw_resources
+        user_key: raw_resources[user_key]
+        for user_key in user_instances
+        if user_key in raw_resources
     }
 
 
-def _execute_deferred_setup(user: User, hooks: list, user_id: str) -> None:
+def _execute_deferred_setup(user: User, hooks: list, user_key: str) -> None:
     """伴生用户 setup hooks 懒执行入口（User 首次取 AW 方法时触发）。
 
     执行失败记录到报告日志（跟随伴生用户显示）后原样抛出，
@@ -637,13 +637,13 @@ def _execute_deferred_setup(user: User, hooks: list, user_id: str) -> None:
     Args:
         user: 伴生 User 实例。
         hooks: 解析后的 setup hooks 列表。
-        user_id: 伴生用户 ID，用于日志归属。
+        user_key: 伴生用户键，用于日志归属。
     """
     logger = ReportLogger.get_current()
     try:
-        _execute_hooks(user, hooks, hook_type="setup", user_id=user_id)
+        _execute_hooks(user, hooks, hook_type="setup", user_key=user_key)
     except HookFailureError as e:
-        logger.log_error(f"伴生用户 setup hook 失败: {e}", user_id=user_id)
+        logger.log_error(f"伴生用户 setup hook 失败: {e}", user_key=user_key)
         raise
 
 
@@ -672,7 +672,7 @@ def _generate_report(
             "passed": True,
             "failed": False,
             "error_msg": "",
-            "error_user_id": "",
+            "error_user_key": "",
             "suppress_error_box": False,
         },
     )
@@ -694,7 +694,7 @@ def _generate_report(
                 "passed": False,
                 "failed": True,
                 "error_msg": error_msg,
-                "error_user_id": "",
+                "error_user_key": "",
                 "suppress_error_box": False,
             }
 
@@ -719,7 +719,7 @@ def _generate_report(
         error_msg=result["error_msg"],
         is_api_failure=logger.is_api_failure(),
         user_details=report_user_details,
-        error_user_id=result.get("error_user_id", ""),
+        error_user_key=result.get("error_user_key", ""),
         suppress_error_box=result.get("suppress_error_box", False),
     )
 
@@ -737,7 +737,7 @@ def _sort_users_for_teardown(user_instances: Dict[str, User]):
         user_instances: 用户资源字典。
 
     Returns:
-        排序后的 (user_id, user) 列表，API 用户在前，其它用户按原顺序在后。
+        排序后的 (user_key, user) 列表，API 用户在前，其它用户按原顺序在后。
     """
     api_users = [(uid, u) for uid, u in user_instances.items() if u.platform == "api"]
     other_users = [(uid, u) for uid, u in user_instances.items() if u.platform != "api"]
@@ -759,7 +759,7 @@ def _run_teardown_phase(
 
     Args:
         user_instances: 用户资源字典。
-        final_hooks_map: 用户 ID 到最终 hooks 的映射。
+        final_hooks_map: 用户键到最终 hooks 的映射。
         hooks_key: "teardown_priority" 或 "teardown"。
         only_used: True 时跳过未被使用过的用户（setup 失障清理路径不过滤）。
 
@@ -767,16 +767,16 @@ def _run_teardown_phase(
         最后一个 HookFailureError，全部成功时为 None。
     """
     error: Optional[HookFailureError] = None
-    for user_id, user in _sort_users_for_teardown(user_instances):
+    for user_key, user in _sort_users_for_teardown(user_instances):
         # only_used：普通路径只执行使用过的用户；伴生用户额外收紧：
         # 未使用的伴生端全程不动作（含 setup 失障清理路径）
         if not user._used and (only_used or user._is_companion):
             continue
-        hooks = final_hooks_map.get(user_id, {}).get(hooks_key, [])
+        hooks = final_hooks_map.get(user_key, {}).get(hooks_key, [])
         if not hooks:
             continue
         try:
-            _execute_hooks(user, hooks, hook_type="teardown", user_id=user_id)
+            _execute_hooks(user, hooks, hook_type="teardown", user_key=user_key)
         except HookFailureError as e:
             error = e
     return error
@@ -786,7 +786,7 @@ def _execute_hooks(
     user: User,
     hooks: list,
     hook_type: str = "setup",
-    user_id: Optional[str] = None,
+    user_key: Optional[str] = None,
 ) -> None:
     """执行 hooks 方法。
 
@@ -802,7 +802,7 @@ def _execute_hooks(
         user: User 实例。
         hooks: hooks 列表。
         hook_type: hook 类型 ("setup" 或 "teardown")，用于异常信息。
-        user_id: 用户ID，用于错误日志跟随用户显示。
+        user_key: 用户键，用于错误日志跟随用户显示。
 
     Raises:
         HookFailureError: hook 执行失障时抛出。
@@ -843,16 +843,16 @@ def _execute_hooks(
 
                     if is_connection_closed and attempt < max_retries:
                         # 重试一次，打印日志便于排查
-                        logger.log_error(f"Hook [{hook_name}] 连接关闭，正在重试 (attempt {attempt + 1}/{max_retries}): {e}", user_id=user_id)
+                        logger.log_error(f"Hook [{hook_name}] 连接关闭，正在重试 (attempt {attempt + 1}/{max_retries}): {e}", user_key=user_key)
                         continue
 
                     # 重试失败或其他错误
                     if is_connection_closed:
                         # 重试后仍失败，记录但不算失障（worker 可能已关闭）
-                        logger.log_error(f"Hook [{hook_name}] 连接重试失败: {e}", user_id=user_id)
+                        logger.log_error(f"Hook [{hook_name}] 连接重试失败: {e}", user_key=user_key)
                         break
                     else:
-                        logger.log_error(f"Hook 执行失障 [{hook_name}]: {e}", user_id=user_id)
+                        logger.log_error(f"Hook 执行失障 [{hook_name}]: {e}", user_key=user_key)
                         raise HookFailureError(hook_name, e, hook_type)
 
 

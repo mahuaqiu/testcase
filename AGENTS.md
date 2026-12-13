@@ -216,7 +216,7 @@ class TestClass:
 
 | 属性 | 说明 |
 |------|------|
-| `user_id` | 用户标识，如 userA |
+| `user_key` | 用户键，如 userA。不叫 `user_id`：平台下发的用户属性可能自带 `user_id`（会落到 `extra`，用 `user.user_id` 访问） |
 | `platform` | 平台类型，如 web、windows |
 | `ip` / `port` | Worker 地址 |
 | `device_id` | 设备序列号（iOS/Android/鸿蒙设备） |
@@ -368,8 +368,8 @@ with parallel():
 - 同一用户的多个调用按声明顺序执行
 - `parallel()` 块内不可再写 `parallel()` 块，进入内层即抛 `ParallelNestingError`
 - `parallel()` 仅在用例层使用，AW 方法内部不要使用
-- 同一 `user_id` 的多端调用会串行执行且失败耦合（平台按 `user_id`
-  分配唯一设备，正常场景不会出现）；需要多端并行时使用不同 `user_id`
+- 同一 `user_key` 的多端调用会串行执行且失败耦合（平台按 `user_key`
+  分配唯一设备，正常场景不会出现）；需要多端并行时使用不同 `user_key`
 - 合理设置并发数（默认 max_workers=10）与预算（默认 timeout=300 秒）
 - 预算耗尽时：未开始的调用跳过，正在执行的操作由 Worker 任务级超时终止
 
@@ -415,11 +415,11 @@ try:
         userB.do_login()  # 可能失败
 except ParallelExecutionError as e:
     for error in e.errors:
-        print(f"{error.action.user_id} 执行失败: {error.original_error}")
+        print(f"{error.action.user_key} 执行失败: {error.original_error}")
 ```
 
 某用户失败不影响其它用户执行完毕；失败精确定位到用户、AW 类与
-原子操作（`action.user_id / aw_name / method`）。
+原子操作（`action.user_key / aw_name / method`）。
 
 ---
 
@@ -501,7 +501,7 @@ hook 项参数格式：
 
 ### 7.4 按用户 / 按平台控制（多用户场景）
 
-多端或多用户时，可在 `@pytest.mark.hooks` 中按 **user_id** 或 **platform** 精细控制谁执行哪些 setup/teardown。
+多端或多用户时，可在 `@pytest.mark.hooks` 中按 **user_key** 或 **platform** 精细控制谁执行哪些 setup/teardown。
 
 **合并优先级**（对每个用户独立计算，共五类层）：
 

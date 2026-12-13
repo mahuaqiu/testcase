@@ -22,7 +22,7 @@ class BudgetAW(BaseAW):
 
 def make_user():
     user = Mock()
-    user.user_id = "userA"
+    user.user_key = "userA"
     user.platform = "web"
     user.account = "acc"
     user.password = "pwd"

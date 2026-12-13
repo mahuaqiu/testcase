@@ -46,6 +46,20 @@ def test_execute_async_preserves_explicit_key(monkeypatch):
     assert request.call_args.kwargs["headers"] == {"Idempotency-Key": "fixed-key"}
 
 
+@pytest.mark.parametrize("method", ["execute", "execute_async"])
+def test_user_key_is_sent_under_its_own_name(monkeypatch, method):
+    """请求体里的用户键叫 user_key，不占 user_id（那是平台下发的用户属性）。"""
+    client = Client()
+    request = Mock(return_value=response(payload={"task_id": "task-1"}))
+    monkeypatch.setattr(client.session, "request", request)
+
+    getattr(client, method)("web", [], user_key="userA")
+
+    body = request.call_args.kwargs["json"]
+    assert body["user_key"] == "userA"
+    assert "user_id" not in body
+
+
 def test_connection_retry_reuses_headers(monkeypatch):
     client = Client()
     first = Mock(side_effect=requests.exceptions.ConnectionError("RemoteDisconnected"))

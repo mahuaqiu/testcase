@@ -33,10 +33,10 @@ class FailingDemoAW(BaseAW):
         assert False, "未找到目标文字"
 
 
-def _user(user_id="userA", platform="windows"):
+def _user(user_key="userA", platform="windows"):
     """构造最小用户对象。"""
     return SimpleNamespace(
-        user_id=user_id,
+        user_key=user_key,
         platform=platform,
         account="account",
         password="password",
@@ -70,7 +70,7 @@ def test_report_displays_user_device_types_for_multiple_users():
             "type": "aw_call",
             "aw_name": "DemoAW",
             "method": "ocr_wait",
-            "args": {"user_id": "userA", "user_name": "张三", "user_ip": "127.0.0.1"},
+            "args": {"user_key": "userA", "user_name": "张三", "user_ip": "127.0.0.1"},
             "success": True,
             "result": {"status": "success"},
             "duration_ms": 10,
@@ -107,7 +107,7 @@ def test_api_user_does_not_inherit_ui_device_type():
         "ok": True,
         "rows": [],
         "children": [],
-        "user_id": "userA_api",
+        "user_key": "userA_api",
         "user_platform": "web",
         "title": "创建会议",
         "method_label": "MeetingManageAW.do_create_meeting",
@@ -140,7 +140,7 @@ def test_http_row_displays_status_and_response_body():
         "aw_name": "MeetingManageAW",
         "method": "POST",
         "args": {
-            "user_id": "userA_api",
+            "user_key": "userA_api",
             "url": "https://example.test/meetings",
             "method": "POST",
             "body": {"subject": "演示会议"},
@@ -165,7 +165,7 @@ def test_unused_api_user_not_shown_in_report_filters():
             "type": "aw_call",
             "aw_name": "MeetingManageAW",
             "method": "do_create_meeting",
-            "args": {"user_id": "userA_api", "user_name": "甲"},
+            "args": {"user_key": "userA_api", "user_name": "甲"},
             "success": True,
             "result": {"status_code": 200, "body": "{}"},
             "duration_ms": 10,
@@ -178,7 +178,7 @@ def test_unused_api_user_not_shown_in_report_filters():
             "type": "aw_call",
             "aw_name": "LoginAW",
             "method": "do_login",
-            "args": {"user_id": "userA", "user_name": "甲", "user_platform": "web"},
+            "args": {"user_key": "userA", "user_name": "甲", "user_platform": "web"},
             "success": True,
             "result": {"status": "success"},
             "duration_ms": 20,
@@ -191,7 +191,7 @@ def test_unused_api_user_not_shown_in_report_filters():
             "type": "aw_call",
             "aw_name": "LoginAW",
             "method": "do_login",
-            "args": {"user_id": "userB", "user_name": "乙", "user_platform": "windows"},
+            "args": {"user_key": "userB", "user_name": "乙", "user_platform": "windows"},
             "success": True,
             "result": {"status": "success"},
             "duration_ms": 20,
@@ -221,12 +221,12 @@ def test_unused_api_user_not_shown_in_report_filters():
 
 
 def test_error_entry_follows_failed_user_in_filter():
-    """错误堆栈应带 user_id，切换用户时只显示报错用户的条目。"""
+    """错误堆栈应带 user_key，切换用户时只显示报错用户的条目。"""
     error_log = {
         "time": "10:00:05.000",
         "type": "error",
         "error": "userA 断言失败: 未找到目标文字",
-        "user_id": "userA",
+        "user_key": "userA",
     }
     html = HTMLReportGenerator._render_error(error_log)
     assert 'data-user="userA"' in html
@@ -239,7 +239,7 @@ def test_error_entry_follows_failed_user_in_filter():
             "type": "aw_call",
             "aw_name": "LoginAW",
             "method": "do_login",
-            "args": {"user_id": "userA"},
+            "args": {"user_key": "userA"},
             "success": False,
             "result": {"error": "失败"},
             "duration_ms": 10,
@@ -252,7 +252,7 @@ def test_error_entry_follows_failed_user_in_filter():
             "type": "aw_call",
             "aw_name": "LoginAW",
             "method": "do_login",
-            "args": {"user_id": "userB"},
+            "args": {"user_key": "userB"},
             "success": True,
             "result": {"status": "success"},
             "duration_ms": 10,
@@ -287,12 +287,12 @@ def test_parallel_failure_error_follows_correct_user():
     logger = ReportLogger.get_current()
     action_a = CallTask(
         fn=lambda: None, aw_name="LoginAW", method="do_login", log_args={},
-        user_id="userA", user_name="甲", user_account="a", user_ip="1.1.1.1",
+        user_key="userA", user_name="甲", user_account="a", user_ip="1.1.1.1",
         platform="web", client=None,
     )
     action_b = CallTask(
         fn=lambda: None, aw_name="LoginAW", method="do_login", log_args={},
-        user_id="userB", user_name="乙", user_account="b", user_ip="1.1.1.2",
+        user_key="userB", user_name="乙", user_account="b", user_ip="1.1.1.2",
         platform="windows", client=None,
     )
     raised = ParallelExecutionError([
@@ -304,7 +304,7 @@ def test_parallel_failure_error_follows_correct_user():
     )
     error_logs = [log for log in logger.get_logs() if log.get("type") == "error"]
 
-    assert [log.get("user_id") for log in error_logs] == ["userA", "userB"]
+    assert [log.get("user_key") for log in error_logs] == ["userA", "userB"]
     assert all("包含全部用户" not in log["error"] for log in error_logs)
     assert failure_scope["suppress_error_box"] is True
 
@@ -316,7 +316,7 @@ def test_parallel_failure_error_follows_correct_user():
             "type": "aw_call",
             "aw_name": "LoginAW",
             "method": "do_login",
-            "args": {"user_id": "userA"},
+            "args": {"user_key": "userA"},
             "success": False,
             "result": {"error": "userA 断言失败"},
             "duration_ms": 10,
@@ -329,7 +329,7 @@ def test_parallel_failure_error_follows_correct_user():
             "type": "aw_call",
             "aw_name": "LoginAW",
             "method": "do_login",
-            "args": {"user_id": "userB"},
+            "args": {"user_key": "userB"},
             "success": False,
             "result": {"error": "userB 断言失败"},
             "duration_ms": 10,
@@ -366,7 +366,7 @@ def test_pure_assert_failure_is_global():
     logger.log_aw_call(
         aw_name="LoginAW",
         method="do_login",
-        args={"user_id": "userA"},
+        args={"user_key": "userA"},
         success=True,
         result={},
         duration_ms=10,
@@ -380,9 +380,9 @@ def test_pure_assert_failure_is_global():
         log for log in logger.get_logs() if log.get("type") == "error"
     )
 
-    assert "user_id" not in error_log
+    assert "user_key" not in error_log
     assert failure_scope == {
-        "error_user_id": "",
+        "error_user_key": "",
         "suppress_error_box": False,
     }
     html = HTMLReportGenerator._render_error(error_log)
@@ -398,7 +398,7 @@ def test_pure_assert_failure_is_global():
         status="failed",
         error_msg="assert actual == expected",
         user_details={"userA": {"platform": "web"}},
-        error_user_id=failure_scope["error_user_id"],
+        error_user_key=failure_scope["error_user_key"],
         suppress_error_box=failure_scope["suppress_error_box"],
     )
 
@@ -424,13 +424,13 @@ def test_aw_failure_keeps_error_user_scope():
     )
 
     assert failure_scope == {
-        "error_user_id": "userA",
+        "error_user_key": "userA",
         "suppress_error_box": False,
     }
     error_log = next(
         log for log in logger.get_logs() if log.get("type") == "error"
     )
-    assert error_log["user_id"] == "userA"
+    assert error_log["user_key"] == "userA"
 
 
 def test_direct_assert_does_not_reuse_previous_failed_aw_user():
@@ -440,7 +440,7 @@ def test_direct_assert_does_not_reuse_previous_failed_aw_user():
     logger.log_aw_call(
         aw_name="LoginAW",
         method="should_login_success",
-        args={"user_id": "userA"},
+        args={"user_key": "userA"},
         success=False,
         result={"error": "已被测试捕获的 AW 失败"},
         duration_ms=10,
@@ -459,8 +459,8 @@ def test_direct_assert_does_not_reuse_previous_failed_aw_user():
     )
     error_logs = [log for log in logger.get_logs() if log.get("type") == "error"]
 
-    assert failure_scope["error_user_id"] == ""
-    assert "user_id" not in error_logs[-1]
+    assert failure_scope["error_user_key"] == ""
+    assert "user_key" not in error_logs[-1]
 
 
 def test_user_tag_tooltip_shows_ip_account_name():
@@ -469,7 +469,7 @@ def test_user_tag_tooltip_shows_ip_account_name():
         "ok": True,
         "rows": [],
         "children": [],
-        "user_id": "userA",
+        "user_key": "userA",
         "user_platform": "windows",
         "title": "执行登录操作",
         "method_label": "LoginAW.do_login",
@@ -507,7 +507,7 @@ def test_user_tag_tooltip_omits_empty_sn():
         "ok": True,
         "rows": [],
         "children": [],
-        "user_id": "userA",
+        "user_key": "userA",
         "user_platform": "windows",
         "title": "执行登录操作",
         "method_label": "LoginAW.do_login",
@@ -537,7 +537,7 @@ def test_user_tag_tooltip_omits_missing_fields():
         "ok": True,
         "rows": [],
         "children": [],
-        "user_id": "userA_api",
+        "user_key": "userA_api",
         "user_platform": "",
         "title": "创建会议",
         "method_label": "MeetingManageAW.do_create_meeting",
@@ -569,7 +569,7 @@ def test_user_tag_tooltip_absent_when_no_user_info():
         "ok": True,
         "rows": [],
         "children": [],
-        "user_id": "userA",
+        "user_key": "userA",
         "user_platform": "windows",
         "title": "执行登录操作",
         "method_label": "LoginAW.do_login",

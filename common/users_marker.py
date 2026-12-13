@@ -31,39 +31,39 @@ def parse_users_requirement(
     platform_requests: Dict[str, str] = {}
     companions: Dict[str, str] = {}
 
-    for user_id, platform_spec in users_requirement.items():
+    for user_key, platform_spec in users_requirement.items():
         parts = str(platform_spec).split("+")
         if len(parts) > 2:
             raise ValueError(
-                f"用户 '{user_id}' 平台声明 '{platform_spec}' 非法，"
+                f"用户 '{user_key}' 平台声明 '{platform_spec}' 非法，"
                 f"只支持 '{{主平台}}' 或 '{{主平台}}+{{伴生平台}}'"
             )
         main_platform = parts[0].strip()
         if not main_platform:
-            raise ValueError(f"用户 '{user_id}' 主平台为空")
+            raise ValueError(f"用户 '{user_key}' 主平台为空")
         if main_platform == "api":
             raise ValueError(
-                f"用户 '{user_id}' 主平台不能是 api（api 用户由 UI 用户自动创建）"
+                f"用户 '{user_key}' 主平台不能是 api（api 用户由 UI 用户自动创建）"
             )
-        platform_requests[user_id] = main_platform
+        platform_requests[user_key] = main_platform
 
         if len(parts) == 2:
             companion_platform = parts[1].strip()
             if not companion_platform:
-                raise ValueError(f"用户 '{user_id}' 伴生平台为空")
+                raise ValueError(f"用户 '{user_key}' 伴生平台为空")
             if companion_platform == "api":
                 raise ValueError(
-                    f"用户 '{user_id}' 伴生平台不能是 api"
-                    f"（{user_id}_api 已自动创建，无需伴生）"
+                    f"用户 '{user_key}' 伴生平台不能是 api"
+                    f"（{user_key}_api 已自动创建，无需伴生）"
                 )
-            companion_id = f"{user_id}_{companion_platform}"
+            companion_id = f"{user_key}_{companion_platform}"
             if companion_id in users_requirement:
                 raise ValueError(
                     f"伴生用户键 '{companion_id}' 与显式声明的用户冲突，"
                     f"请勿在 users 标记中同时声明 "
-                    f"'{user_id}: {main_platform}+{companion_platform}' 和 '{companion_id}'"
+                    f"'{user_key}: {main_platform}+{companion_platform}' 和 '{companion_id}'"
                 )
-            companions[user_id] = companion_platform
+            companions[user_key] = companion_platform
 
     return platform_requests, companions
 
@@ -77,9 +77,9 @@ def validate_companion_platforms(companions: Dict[str, str]) -> None:
     Raises:
         ValueError: 伴生平台没有对应 AW 目录。
     """
-    for user_id, companion_platform in companions.items():
+    for user_key, companion_platform in companions.items():
         if not (_AW_ROOT / companion_platform).is_dir():
             raise ValueError(
-                f"用户 '{user_id}' 伴生平台 '{companion_platform}' 不存在对应 "
+                f"用户 '{user_key}' 伴生平台 '{companion_platform}' 不存在对应 "
                 f"AW 目录（aw/{companion_platform}/），无法创建伴生用户"
             )

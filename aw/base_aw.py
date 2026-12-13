@@ -154,7 +154,7 @@ def _auto_log_aw_call(func):
         }
 
         # 用户信息
-        user_id = self.user.user_id if self.user else ""
+        user_key = self.user.user_key if self.user else ""
         user_account = self.user.account if self.user else ""
         user_name = self.user.name if self.user else ""
         user_ip = self.user.ip if self.user else ""
@@ -171,7 +171,7 @@ def _auto_log_aw_call(func):
                     # 不能直接调裸函数 func——那会绕过装饰器导致报告分组丢失
                     fn=lambda: getattr(self, func.__name__)(*args, **kwargs),
                     platform=self._platform_of_user(),
-                    user_id=user_id,
+                    user_key=user_key,
                     user_name=user_name,
                     user_account=user_account,
                     user_ip=user_ip,
@@ -213,7 +213,7 @@ def _auto_log_aw_call(func):
                 logger.log_aw_call(
                     aw_name=self._aw_name,
                     method=func.__name__,
-                    args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **method_args},
+                    args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **method_args},
                     success=True,
                     result={},
                     duration_ms=duration_ms,
@@ -265,7 +265,7 @@ def _auto_log_aw_call(func):
                 logger.log_aw_call(
                     aw_name=self._aw_name,
                     method=func.__name__,
-                    args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **method_args},
+                    args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **method_args},
                     success=False,
                     result=error_result,
                     duration_ms=duration_ms,
@@ -342,7 +342,7 @@ class BaseAW:
         # 非法级别归一化为 info，避免渲染异常
         level = level if level in self.LOG_LEVELS else "info"
         parent_aw, parent_call_id, parent_display = self._parent_call_info()
-        user_id = self.user.user_id if self.user else ""
+        user_key = self.user.user_key if self.user else ""
         user_account = self.user.account if self.user else ""
         user_name = self.user.name if self.user else ""
         user_ip = self.user.ip if self.user else ""
@@ -352,7 +352,7 @@ class BaseAW:
             message=str(message),
             level=level,
             aw_name=self._aw_name,
-            user_id=user_id,
+            user_key=user_key,
             user_account=user_account,
             user_name=user_name,
             user_ip=user_ip,
@@ -421,7 +421,7 @@ class BaseAW:
         if is_collecting():
             queue = get_action_queue()
             if queue is not None:
-                user_id = self.user.user_id if self.user else ""
+                user_key = self.user.user_key if self.user else ""
                 user_name = self.user.name if self.user else ""
                 user_account = self.user.account if self.user else ""
                 user_ip = self.user.ip if self.user else ""
@@ -431,7 +431,7 @@ class BaseAW:
                         method, action_data, log_args, window=window
                     ),
                     platform=self._platform_of_user(),
-                    user_id=user_id,
+                    user_key=user_key,
                     user_name=user_name,
                     user_account=user_account,
                     user_ip=user_ip,
@@ -590,7 +590,7 @@ class BaseAW:
                 target_image_base64 = self._load_image_as_base64(target_image_path) or ""
 
         # 记录 AW 调用日志
-        user_id = self.user.user_id if self.user else ""
+        user_key = self.user.user_key if self.user else ""
         user_account = self.user.account if self.user else ""
         user_name = self.user.name if self.user else ""
         user_ip = self.user.ip if self.user else ""
@@ -622,7 +622,7 @@ class BaseAW:
         logger.log_aw_call(
             aw_name=self._aw_name,
             method=method,
-            args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
+            args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
             success=success,
             result=full_result,
             duration_ms=duration_ms,
@@ -637,7 +637,7 @@ class BaseAW:
         # 记录 worker 调用日志（用于调试，报告中不显示）
         logger.log_worker_call(
             api="task/execute",
-            params={"platform": platform, "method": method, "user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
+            params={"platform": platform, "method": method, "user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
             success=success,
             response=full_result,
             duration_ms=duration_ms,
@@ -1045,7 +1045,7 @@ class BaseAW:
         if is_collecting():
             queue = get_action_queue()
             if queue is not None:
-                user_id = self.user.user_id if self.user else ""
+                user_key = self.user.user_key if self.user else ""
                 user_name = self.user.name if self.user else ""
                 user_account = self.user.account if self.user else ""
                 user_ip = self.user.ip if self.user else ""
@@ -1055,7 +1055,7 @@ class BaseAW:
                         method, action_data, log_args, window=window
                     ),
                     platform=self._platform_of_user(),
-                    user_id=user_id,
+                    user_key=user_key,
                     user_name=user_name,
                     user_account=user_account,
                     user_ip=user_ip,
@@ -1164,7 +1164,7 @@ class BaseAW:
         if action_result.get("diagnostic"):
             full_result["diagnostic"] = action_result["diagnostic"]
 
-        user_id = self.user.user_id if self.user else ""
+        user_key = self.user.user_key if self.user else ""
         user_account = self.user.account if self.user else ""
         user_name = self.user.name if self.user else ""
         user_ip = self.user.ip if self.user else ""
@@ -1172,7 +1172,7 @@ class BaseAW:
         logger.log_aw_call(
             aw_name=self._aw_name,
             method=method,
-            args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
+            args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
             success=success,
             result=full_result,
             duration_ms=duration_ms,
@@ -1184,7 +1184,7 @@ class BaseAW:
 
         logger.log_worker_call(
             api="task/execute",
-            params={"platform": platform, "method": method, "user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
+            params={"platform": platform, "method": method, "user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
             success=success,
             response=full_result,
             duration_ms=duration_ms,
@@ -1843,7 +1843,7 @@ class BaseAW:
         if platform == "common" and self.user:
             platform = self.user.platform
 
-        user_id = self.user.user_id if self.user else None
+        user_key = self.user.user_key if self.user else None
         # 需要 device_id 的平台才透传
         device_id = None
         if platform in PLATFORMS_NEED_DEVICE_ID and self.user:
@@ -1857,8 +1857,8 @@ class BaseAW:
             action_data["level"] = kwargs["level"]
             if "monitor" in kwargs:
                 action_data["monitor"] = kwargs["monitor"]
-        # 直接调用 execute 以传递 user_id 和 device_id
-        result = self.client.execute(platform, [action_data], user_id=user_id, device_id=device_id)
+        # 直接调用 execute 以传递 user_key 和 device_id
+        result = self.client.execute(platform, [action_data], user_key=user_key, device_id=device_id)
         if result.get("status") == "success" and result.get("actions"):
             action = result["actions"][0]
             # 优先取 screenshot 字段，其次取 output 字段

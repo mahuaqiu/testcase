@@ -16,7 +16,7 @@ class User:
     通过 __getattr__ 实现方法调用的代理转发。
 
     Attributes:
-        user_id: 用户标识，如 userA、userB。
+        user_key: 用户键，如 userA、userB。
         platform: 平台类型，如 web、windows。
         ip: Worker IP 地址。
         port: Worker 端口。
@@ -26,12 +26,16 @@ class User:
         name: 与会者姓名。
         app_type: hooks 各层解析出的应用类型（未配置为 None），
             AW 方法通过 self.user.app_type 读取。
-        extra: 扩展信息。
+        extra: 扩展信息（平台下发的用户属性，经 __getattr__ 直接访问）。
+
+    用户键命名为 user_key 而非 user_id：平台下发的用户属性 JSON 可能
+    自带 user_id，若框架也占用这个名字，会在 **extra 展开时冲突；
+    改名后平台的 user_id 落在 extra 中，通过 user.user_id 访问。
     """
 
     def __init__(
         self,
-        user_id: str,
+        user_key: str,
         platform: str,
         ip: str,
         port: int,
@@ -39,13 +43,13 @@ class User:
         account: str = "",
         password: str = "",
         name: str = "",
-        _ui_user_id: Optional[str] = None,  # 新增：API User 关联的 UI User ID
+        _ui_user_key: Optional[str] = None,  # API User 关联的 UI 用户键
         **extra: Any
     ):
         """初始化用户资源。
 
         Args:
-            user_id: 用户标识。
+            user_key: 用户键，如 userA、userB。
             platform: 平台类型。
             ip: Worker IP 地址。
             port: Worker 端口。
@@ -53,10 +57,10 @@ class User:
             account: 登录账号。
             password: 登录密码。
             name: 与会者姓名。
-            _ui_user_id: API User 关联的 UI User ID。
+            _ui_user_key: API User 关联的 UI 用户键。
             **extra: 扩展信息。
         """
-        self.user_id = user_id
+        self.user_key = user_key
         self.platform = platform
         self.ip = ip
         self.port = port
@@ -66,7 +70,7 @@ class User:
         self.name = name
         self.app_type: Optional[str] = None  # hooks 各层解析出的 app_type，conftest fixture 中填充
         self.extra = extra
-        self._ui_user_id = _ui_user_id  # 独立属性，不存入 extra
+        self._ui_user_key = _ui_user_key  # 独立属性，不存入 extra
         self._user_instances_ref: Optional[Dict[str, "User"]] = None  # 新增：user_instances 引用
         self._used = False  # 新增：用户是否被实际使用
         self._is_companion = False  # 伴生平台用户（web+windows 的 windows 端），fixture 中置 True
@@ -207,11 +211,11 @@ class User:
         Returns:
             UI User 实例，如果没有关联则返回 None。
         """
-        if not self._ui_user_id:
+        if not self._ui_user_key:
             return None
         if not self._user_instances_ref:
             return None
-        return self._user_instances_ref.get(self._ui_user_id)
+        return self._user_instances_ref.get(self._ui_user_key)
 
     def _get_ui_client(self) -> Optional["TestagentClient"]:
         """获取关联 UI User 的 TestagentClient。

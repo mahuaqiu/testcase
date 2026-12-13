@@ -33,7 +33,7 @@ class HooksResolver:
         platform: str,
         default_hooks: Dict[str, Dict[str, Any]],
         case_hooks: Dict[str, Any] = None,
-        user_id: str = None,
+        user_key: str = None,
     ) -> Dict[str, Any]:
         """在平台默认 hooks 上叠加一层 case hooks。
 
@@ -41,7 +41,7 @@ class HooksResolver:
             platform: 用户所在平台。
             default_hooks: 平台默认 hooks 配置（config.yaml 的 hooks 段）。
             case_hooks: 一层 case hooks（目录 conftest 的 get_hooks() 或用例标记）。
-            user_id: 当前用户 ID（用于定位用户层覆盖）。
+            user_key: 当前用户键（用于定位用户层覆盖）。
 
         Returns:
             最终的 hooks 字典: {"setup": [...], "teardown": [...],
@@ -57,7 +57,7 @@ class HooksResolver:
             base["app_type"] = platform_defaults["app_type"]
         return HooksResolver.apply_case(
             base, case_hooks, list(default_hooks.keys()),
-            platform=platform, user_id=user_id
+            platform=platform, user_key=user_key
         )
 
     @staticmethod
@@ -66,7 +66,7 @@ class HooksResolver:
         case_hooks: Dict[str, Any],
         known_platforms: Iterable[str],
         platform: str = None,
-        user_id: str = None,
+        user_key: str = None,
         teardown_prepend: bool = False,
     ) -> Dict[str, Any]:
         """在已解析的 base 上叠加一层 case hooks（全局 → 平台键 → 用户键）。
@@ -78,7 +78,7 @@ class HooksResolver:
             base: 底层 hooks（平台默认，或已叠加目录 conftest 层的结果）。
             case_hooks: 一层 case hooks，键结构同 @pytest.mark.hooks。
             known_platforms: 已知平台名集合（用于区分平台键和用户键）。
-            user_id: 当前用户 ID。
+            user_key: 当前用户键。
             teardown_prepend: True 时本层 teardown 的增量项前插到列表头部，
                 即本层 teardown 先于 base 中的 teardown 执行。用于用例标记层
                 的 teardown 优先执行；setup 及目录 conftest 层不受影响。
@@ -117,20 +117,20 @@ class HooksResolver:
                     HooksResolver._apply_case_hooks(result, hook_type, case_list, prepend=teardown_prepend and hook_type == "teardown")
 
         # 3. 用户键覆盖（userA/userB/userA_api 等）
-        if user_id and user_id in user_hooks:
+        if user_key and user_key in user_hooks:
             for hook_type in ["setup", "teardown"]:
-                case_list = user_hooks[user_id].get(hook_type, [])
+                case_list = user_hooks[user_key].get(hook_type, [])
                 if case_list:
                     HooksResolver._apply_case_hooks(result, hook_type, case_list, prepend=teardown_prepend and hook_type == "teardown")
 
         # 4. app_type 标量覆盖，作用域越具体优先级越高：
         # 用户键 > 平台键 > 全局；本层声明的值直接覆盖 base 中的值。
         if (
-            user_id
-            and user_id in user_hooks
-            and user_hooks[user_id].get("app_type")
+            user_key
+            and user_key in user_hooks
+            and user_hooks[user_key].get("app_type")
         ):
-            result["app_type"] = user_hooks[user_id]["app_type"]
+            result["app_type"] = user_hooks[user_key]["app_type"]
         elif (
             platform
             and platform in platform_hooks
@@ -394,7 +394,7 @@ class HooksResolver:
     @staticmethod
     def validate_user_keys(
         case_hooks: Dict[str, Any],
-        known_user_ids: Iterable[str],
+        known_user_keys: Iterable[str],
         known_platforms: Iterable[str],
     ) -> None:
         """校验用户键合法性。
@@ -404,7 +404,7 @@ class HooksResolver:
         if not case_hooks:
             return
 
-        known_users = set(known_user_ids)
+        known_users = set(known_user_keys)
         _, _, user_hooks, _ = HooksResolver.split_case_hooks(
             case_hooks, known_platforms
         )

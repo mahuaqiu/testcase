@@ -15,9 +15,9 @@ from common.parallel import (
 from common.report_logger import ReportLogger
 
 
-def make_user(user_id="userA", platform="web"):
+def make_user(user_key="userA", platform="web"):
     user = Mock()
-    user.user_id = user_id
+    user.user_key = user_key
     user.platform = platform
     user.account = "acc"
     user.password = "pwd"
@@ -83,7 +83,7 @@ def test_business_method_collected_not_executed():
 
         assert client.execute.call_count == 0  # 收集期不发起请求
         assert len(context._tasks) == 1
-        assert context._tasks[0].user_id == "userA"
+        assert context._tasks[0].user_key == "userA"
         assert context._tasks[0].method == "do_login"
         assert isinstance(result, PendingCall)
 
@@ -180,13 +180,13 @@ def test_get_position_in_block_raises_targeted_guidance():
 def test_api_aw_method_collected_and_runs():
     """API AW 业务方法同样被收集并在退出后执行。"""
     FakeApiAW.fetched.clear()
-    api_aw = FakeApiAW(None, make_user(user_id="userA_api", platform="api"))
+    api_aw = FakeApiAW(None, make_user(user_key="userA_api", platform="api"))
 
     with parallel() as context:
         api_aw.do_fetch()
 
     assert len(context._tasks) == 1
-    assert context._tasks[0].user_id == "userA_api"
+    assert context._tasks[0].user_key == "userA_api"
     assert FakeApiAW.fetched == [{"id": 1}]
 
 

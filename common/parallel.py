@@ -109,7 +109,7 @@ class CallTask:
         fn: 闭包，线程内同步执行的真实调用。
         action_data: 兼容占位，恒为 None（不再收集原子动作数据）。
         platform: 平台类型。
-        user_id: 用户标识（如 userA）。
+        user_key: 用户标识（如 userA）。
         user_name: 用户姓名。
         user_account: 用户账号。
         user_ip: 用户 IP 地址。
@@ -126,7 +126,7 @@ class CallTask:
     fn: Callable[[], Any]
     action_data: Optional[Dict[str, Any]] = None
     platform: str = ""
-    user_id: str = ""
+    user_key: str = ""
     user_name: str = ""
     user_account: str = ""
     user_ip: str = ""
@@ -218,7 +218,7 @@ class ParallelActionError(Exception):
         self.action = action
         self.original_error = original_error
         super().__init__(
-            f"{action.aw_name}.{action.method} (用户: {action.user_id}) 执行失败: {original_error}"
+            f"{action.aw_name}.{action.method} (用户: {action.user_key}) 执行失败: {original_error}"
         )
 
 
@@ -289,10 +289,10 @@ class ParallelContext:
     # ── 分组与执行 ─────────────────────────────────────────
 
     def _group_tasks(self) -> Dict[str, List[CallTask]]:
-        """按 user_id 分组，组内保持声明顺序。"""
+        """按 user_key 分组，组内保持声明顺序。"""
         groups: Dict[str, List[CallTask]] = {}
         for task in self._tasks:
-            groups.setdefault(task.user_id or "_anonymous", []).append(task)
+            groups.setdefault(task.user_key or "_anonymous", []).append(task)
         return groups
 
     def _execute_parallel(self) -> None:
@@ -338,7 +338,7 @@ class ParallelContext:
                 self._errors.append(ParallelActionError(
                     tasks[0],
                     TimeoutError(
-                        f"用户 {tasks[0].user_id} 的调用链执行超时"
+                        f"用户 {tasks[0].user_key} 的调用链执行超时"
                         f"（等待超过 {self.timeout} 秒）"
                     ),
                 ))
@@ -363,7 +363,7 @@ class ParallelContext:
                     raise ParallelActionError(
                         task,
                         TimeoutError(
-                            f"用户 {task.user_id} 的并行预算已耗尽，"
+                            f"用户 {task.user_key} 的并行预算已耗尽，"
                             f"跳过 {task.aw_name}.{task.method}"
                         ),
                     )

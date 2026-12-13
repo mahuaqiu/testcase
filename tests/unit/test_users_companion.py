@@ -64,7 +64,7 @@ def test_validate_companion_platforms_rejects_unknown():
 
 
 def _make_windows_user() -> User:
-    return User(user_id="userA_windows", platform="windows", ip="127.0.0.1", port=8080)
+    return User(user_key="userA_windows", platform="windows", ip="127.0.0.1", port=8080)
 
 
 def test_deferred_setup_runs_once_on_first_aw_fetch():
@@ -115,10 +115,10 @@ def test_deferred_setup_exception_propagates_and_cleared():
 
 def _make_user_triple():
     """构造 主用户(web) + 伴生用户(windows) + api 用户 三元组。"""
-    main = User(user_id="userA", platform="web", ip="127.0.0.1", port=8080)
-    companion = User(user_id="userA_windows", platform="windows", ip="127.0.0.1", port=8080)
+    main = User(user_key="userA", platform="web", ip="127.0.0.1", port=8080)
+    companion = User(user_key="userA_windows", platform="windows", ip="127.0.0.1", port=8080)
     companion._is_companion = True
-    api = User(user_id="userA_api", platform="api", ip="127.0.0.1", port=8080)
+    api = User(user_key="userA_api", platform="api", ip="127.0.0.1", port=8080)
     return main, companion, api
 
 

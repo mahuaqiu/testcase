@@ -20,8 +20,8 @@ class _SilentLogger:
     def log_step(self, message):
         pass
 
-    def log_error(self, message, user_id=None):
-        """兼容 log_error(user_id=...)"""
+    def log_error(self, message, user_key=None):
+        """兼容 log_error(user_key=...)"""
         pass
 
 
@@ -87,8 +87,8 @@ def test_execute_hooks_preserves_order_and_supports_boolean_flag_for_no_arg_hook
         def log_step(self, message):
             pass
 
-        def log_error(self, message, user_id=None):
-            """兼容 log_error(user_id=...)"""
+        def log_error(self, message, user_key=None):
+            """兼容 log_error(user_key=...)"""
             pass
 
     class User:
@@ -131,8 +131,8 @@ def test_only_user_key_applies_to_that_user():
         "userA": {"setup": ["+login"]},
     }
 
-    result_a = HooksResolver.resolve("windows", defaults, case_hooks, user_id="userA")
-    result_b = HooksResolver.resolve("mac", defaults, case_hooks, user_id="userB")
+    result_a = HooksResolver.resolve("windows", defaults, case_hooks, user_key="userA")
+    result_b = HooksResolver.resolve("mac", defaults, case_hooks, user_key="userB")
 
     assert result_a["setup"] == ["start_app", "login"]
     assert result_b["setup"] == ["start_app"]
@@ -150,8 +150,8 @@ def test_global_plus_user_layer_priority():
         "userA": {"setup": ["+extra_login"], "teardown": ["-stop_app"]},
     }
 
-    result_a = HooksResolver.resolve("web", defaults, case_hooks, user_id="userA")
-    result_b = HooksResolver.resolve("web", defaults, case_hooks, user_id="userB")
+    result_a = HooksResolver.resolve("web", defaults, case_hooks, user_key="userA")
+    result_b = HooksResolver.resolve("web", defaults, case_hooks, user_key="userB")
 
     assert result_a["setup"] == ["start_app", "login", "extra_login"]
     assert result_a["teardown"] == []
@@ -170,8 +170,8 @@ def test_platform_key_affects_only_that_platform():
         "mac": {"teardown": ["-stop_app"]},
     }
 
-    result_win = HooksResolver.resolve("windows", defaults, case_hooks, user_id="userA")
-    result_mac = HooksResolver.resolve("mac", defaults, case_hooks, user_id="userB")
+    result_win = HooksResolver.resolve("windows", defaults, case_hooks, user_key="userA")
+    result_mac = HooksResolver.resolve("mac", defaults, case_hooks, user_key="userB")
 
     assert result_win["setup"] == ["start_app", "login"]
     assert result_win["teardown"] == ["stop_app"]
@@ -189,7 +189,7 @@ def test_user_key_overrides_platform_key():
         "userA": {"setup": ["+extra"], "teardown": ["-stop_app"]},
     }
 
-    result = HooksResolver.resolve("windows", defaults, case_hooks, user_id="userA")
+    result = HooksResolver.resolve("windows", defaults, case_hooks, user_key="userA")
 
     assert result["setup"] == ["start_app", "login", "extra"]
     assert result["teardown"] == []
@@ -206,8 +206,8 @@ def test_user_a_does_not_affect_user_a_api():
         "userA_api": {"teardown": ["-cancel_all_meetings"]},
     }
 
-    result_ui = HooksResolver.resolve("web", defaults, case_hooks, user_id="userA")
-    result_api = HooksResolver.resolve("api", defaults, case_hooks, user_id="userA_api")
+    result_ui = HooksResolver.resolve("web", defaults, case_hooks, user_key="userA")
+    result_api = HooksResolver.resolve("api", defaults, case_hooks, user_key="userA_api")
 
     assert result_ui["setup"] == ["start_app", "login"]
     assert result_api["setup"] == []
@@ -254,7 +254,7 @@ def test_mixed_plus_minus_dict_in_user_layer():
         },
     }
 
-    result = HooksResolver.resolve("web", defaults, case_hooks, user_id="userA")
+    result = HooksResolver.resolve("web", defaults, case_hooks, user_key="userA")
 
     assert result["teardown"] == [
         "stoprecordingdesktop",
@@ -488,7 +488,7 @@ def test_case_marker_app_type_overrides_platform_default():
     defaults = {"windows": {"app_type": "FromConfig"}}
     case_hooks = {"app_type": "FromCase"}
 
-    result = HooksResolver.resolve("windows", defaults, case_hooks, user_id="userA")
+    result = HooksResolver.resolve("windows", defaults, case_hooks, user_key="userA")
 
     assert result["app_type"] == "FromCase"
 
@@ -516,8 +516,8 @@ def test_case_platform_key_app_type_scoped_and_beats_global():
     defaults = {"windows": {}, "web": {}}
     case_hooks = {"app_type": "FromGlobal", "windows": {"app_type": "FromWindows"}}
 
-    result_win = HooksResolver.resolve("windows", defaults, case_hooks, user_id="userA")
-    result_web = HooksResolver.resolve("web", defaults, case_hooks, user_id="userA")
+    result_win = HooksResolver.resolve("windows", defaults, case_hooks, user_key="userA")
+    result_web = HooksResolver.resolve("web", defaults, case_hooks, user_key="userA")
 
     assert result_win["app_type"] == "FromWindows"
     assert result_web["app_type"] == "FromGlobal"
@@ -532,8 +532,8 @@ def test_case_user_key_app_type_beats_platform_key():
         "userA": {"app_type": "FromUser"},
     }
 
-    result_a = HooksResolver.resolve("windows", defaults, case_hooks, user_id="userA")
-    result_b = HooksResolver.resolve("windows", defaults, case_hooks, user_id="userB")
+    result_a = HooksResolver.resolve("windows", defaults, case_hooks, user_key="userA")
+    result_b = HooksResolver.resolve("windows", defaults, case_hooks, user_key="userB")
 
     assert result_a["app_type"] == "FromUser"
     assert result_b["app_type"] == "FromWindows"
@@ -576,7 +576,7 @@ def test_validate_user_keys_allows_app_type_key():
     """app_type 是标量配置键而非用户键，校验时不应报未声明用户。"""
     HooksResolver.validate_user_keys(
         {"app_type": "FromCase", "userA": {"teardown": ["+leave"]}},
-        known_user_ids=["userA"],
+        known_user_keys=["userA"],
         known_platforms=["windows"],
     )
 
@@ -773,8 +773,8 @@ def test_user_key_supports_priority_teardown():
     defaults = {"web": {"teardown": ["stop_app"]}}
     case_hooks = {"userA": {"teardown": ["+@save_trace"]}}
 
-    result_a = HooksResolver.resolve("web", defaults, case_hooks, user_id="userA")
-    result_b = HooksResolver.resolve("web", defaults, case_hooks, user_id="userB")
+    result_a = HooksResolver.resolve("web", defaults, case_hooks, user_key="userA")
+    result_b = HooksResolver.resolve("web", defaults, case_hooks, user_key="userB")
 
     assert result_a["teardown_priority"] == ["save_trace"]
     assert result_b["teardown_priority"] == []
@@ -792,14 +792,14 @@ def test_no_priority_syntax_keeps_empty_priority_list():
     assert result["teardown"] == ["stop_app", "leave"]
 
 
-def _make_phase_user(user_id, platform, used, method_names, calls, fail_on=None):
+def _make_phase_user(user_key, platform, used, method_names, calls, fail_on=None):
     """构造带 do_* 方法的假 User，记录调用顺序。"""
 
     class FakeUser:
         """测试用用户对象。"""
 
         def __init__(self):
-            self.user_id = user_id
+            self.user_key = user_key
             self.platform = platform
             self._used = used
 
@@ -807,7 +807,7 @@ def _make_phase_user(user_id, platform, used, method_names, calls, fail_on=None)
 
         def make(n):
             def hook(self):
-                calls.append(f"{user_id}:{n}")
+                calls.append(f"{user_key}:{n}")
                 if fail_on and n == fail_on:
                     raise ValueError(f"{n} 失障")
 

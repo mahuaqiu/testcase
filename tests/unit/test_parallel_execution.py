@@ -17,8 +17,8 @@ from common.parallel import (
 from common.report_logger import ReportLogger
 
 
-def make_task(fn, user_id="userA", method="do_demo", aw_name="DemoAW"):
-    return CallTask(fn=fn, user_id=user_id, method=method, aw_name=aw_name)
+def make_task(fn, user_key="userA", method="do_demo", aw_name="DemoAW"):
+    return CallTask(fn=fn, user_key=user_key, method=method, aw_name=aw_name)
 
 
 def test_group_tasks_by_user_preserves_order():
@@ -109,7 +109,7 @@ def test_other_group_unaffected_by_failure():
 
     assert executed == ["b1", "b2"]
     assert len(context._errors) == 1
-    assert context._errors[0].action.user_id == "userA"
+    assert context._errors[0].action.user_key == "userA"
 
 
 def test_with_block_raises_parallel_execution_error():
@@ -123,7 +123,7 @@ def test_with_block_raises_parallel_execution_error():
             context._tasks.append(make_task(boom, "userA", method="do_login"))
 
     assert len(caught.value.errors) == 1
-    assert caught.value.errors[0].action.user_id == "userA"
+    assert caught.value.errors[0].action.user_key == "userA"
     assert isinstance(caught.value.errors[0].original_error, ValueError)
     assert "do_login" in str(caught.value)
 

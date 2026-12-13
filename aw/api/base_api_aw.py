@@ -75,7 +75,7 @@ class BaseApiAW(BaseAW):
             Token dict 如 {"X-Auth-Token": "xxx"}，或 None。
         """
         logger = ReportLogger.get_current()
-        user_id = self.user.user_id if self.user else ""
+        user_key = self.user.user_key if self.user else ""
         user_account = self.user.account if self.user else ""
         user_name = self.user.name if self.user else ""
         user_ip = self.user.ip if self.user else ""
@@ -87,7 +87,7 @@ class BaseApiAW(BaseAW):
             logger.log_aw_call(
                 aw_name=self._aw_name,
                 method="_get_token_from_worker",
-                args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_id": self.user._ui_user_id if self.user else ""},
+                args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_key": self.user._ui_user_key if self.user else ""},
                 success=False,
                 result={"error": "client is None"},
                 duration_ms=0,
@@ -101,7 +101,7 @@ class BaseApiAW(BaseAW):
             logger.log_aw_call(
                 aw_name=self._aw_name,
                 method="_get_token_from_worker",
-                args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_id": self.user._ui_user_id if self.user else ""},
+                args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_key": self.user._ui_user_key if self.user else ""},
                 success=False,
                 result={"error": "ui_platform is None"},
                 duration_ms=0,
@@ -124,7 +124,7 @@ class BaseApiAW(BaseAW):
                         logger.log_aw_call(
                             aw_name=self._aw_name,
                             method="_get_token_from_worker",
-                            args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_id": self.user._ui_user_id if self.user else ""},
+                            args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_key": self.user._ui_user_key if self.user else ""},
                             success=True,
                             result={"raw_result": result, "token_keys": list(token_dict.keys())},
                             duration_ms=0,
@@ -136,7 +136,7 @@ class BaseApiAW(BaseAW):
                         logger.log_aw_call(
                             aw_name=self._aw_name,
                             method="_get_token_from_worker",
-                            args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_id": self.user._ui_user_id if self.user else ""},
+                            args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_key": self.user._ui_user_key if self.user else ""},
                             success=False,
                             result={"raw_result": result, "error": f"JSON parse failed: {e}", "output": output[:100]},
                             duration_ms=0,
@@ -148,7 +148,7 @@ class BaseApiAW(BaseAW):
                     logger.log_aw_call(
                         aw_name=self._aw_name,
                         method="_get_token_from_worker",
-                        args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_id": self.user._ui_user_id if self.user else ""},
+                        args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_key": self.user._ui_user_key if self.user else ""},
                         success=False,
                         result={"raw_result": result, "error": "output is empty"},
                         duration_ms=0,
@@ -160,7 +160,7 @@ class BaseApiAW(BaseAW):
                 logger.log_aw_call(
                     aw_name=self._aw_name,
                     method="_get_token_from_worker",
-                    args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_id": self.user._ui_user_id if self.user else ""},
+                    args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_key": self.user._ui_user_key if self.user else ""},
                     success=False,
                     result={"raw_result": result, "error": "status not success or no actions", "status": result.get("status")},
                     duration_ms=0,
@@ -172,7 +172,7 @@ class BaseApiAW(BaseAW):
             logger.log_aw_call(
                 aw_name=self._aw_name,
                 method="_get_token_from_worker",
-                args={"user_id": user_id, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_id": self.user._ui_user_id if self.user else ""},
+                args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, "ui_user_key": self.user._ui_user_key if self.user else ""},
                 success=False,
                 result={"error": str(e)},
                 duration_ms=0,
@@ -258,7 +258,7 @@ class BaseApiAW(BaseAW):
             return self._token_info.access_token
 
         # 重试场景或没有 UI User 时，直接使用 API 登录
-        if skip_worker_token or not (self.user and self.user._ui_user_id):
+        if skip_worker_token or not (self.user and self.user._ui_user_key):
             token_info = self._login()
             return token_info.access_token
 
@@ -336,7 +336,7 @@ class BaseApiAW(BaseAW):
             final_headers["x-access-token"] = token
 
         # 记录请求参数（用于日志）
-        log_args = {"url": url, "method": method, "user_id": self.user.user_id if self.user else "", "user_name": self.user.name if self.user else "", "user_account": self.user.account if self.user else "", "user_ip": self.user.ip if self.user else ""}
+        log_args = {"url": url, "method": method, "user_key": self.user.user_key if self.user else "", "user_name": self.user.name if self.user else "", "user_account": self.user.account if self.user else "", "user_ip": self.user.ip if self.user else ""}
         if params:
             log_args["params"] = params
         if json_data:
@@ -360,7 +360,7 @@ class BaseApiAW(BaseAW):
 
                 # 尝试从 worker 获取 UI User 的 token
                 worker_token = None
-                if self.user and self.user._ui_user_id:
+                if self.user and self.user._ui_user_key:
                     worker_token = self._get_token_from_worker()
 
                 if worker_token:

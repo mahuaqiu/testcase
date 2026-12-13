@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 # 不在报告中显示的参数（内部参数或 base64 大数据）
 _HIDDEN_ARGS = {
-    "user_id", "user_account", "user_name", "user_ip",
+    "user_key", "user_account", "user_name", "user_ip",
     "device_sn", "device_id",
     "target_image", "image_base64", "screenshot", "error_screenshot",
     "platform",
@@ -130,16 +130,16 @@ class HTMLReportGenerator:
         return HTMLReportGenerator._format_duration(duration_ms)
 
     @staticmethod
-    def _get_user_color(user_id: str) -> str:
-        """根据用户 ID 返回标签颜色。"""
+    def _get_user_color(user_key: str) -> str:
+        """根据用户键返回标签颜色。"""
         colors = {
             "userA": "#3b82f6",  # 蓝色
             "userB": "#22c55e",  # 绿色
             "userC": "#8b5cf6",  # 紫色
             "userD": "#f59e0b",  # 黄色
         }
-        base_user_id = user_id.replace("_api", "")
-        return colors.get(base_user_id, "#6b7280")  # 默认灰色
+        base_user_key = user_key.replace("_api", "")
+        return colors.get(base_user_key, "#6b7280")  # 默认灰色
 
     @staticmethod
     def _format_platform(platform: str) -> str:
@@ -377,7 +377,7 @@ class HTMLReportGenerator:
         # 用户信息：优先组头日志，其次首个子操作
         src = biz_log or first_row or {}
         args = src.get("args", {})
-        group["user_id"] = args.get("user_id", "")
+        group["user_key"] = args.get("user_key", "")
         group["user_name"] = args.get("user_name", "")
         group["user_ip"] = args.get("user_ip", "")
         group["user_platform"] = args.get("user_platform", "")
@@ -646,10 +646,10 @@ class HTMLReportGenerator:
         ok = group["ok"]
         rows = group["rows"]
         children = group.get("children", [])
-        user_id = group.get("user_id", "")
-        user_color = HTMLReportGenerator._get_user_color(user_id)
-        detail = (user_details or {}).get(user_id, {})
-        is_api_user = bool(detail.get("is_api") or user_id.endswith("_api"))
+        user_key = group.get("user_key", "")
+        user_color = HTMLReportGenerator._get_user_color(user_key)
+        detail = (user_details or {}).get(user_key, {})
+        is_api_user = bool(detail.get("is_api") or user_key.endswith("_api"))
         platform = "" if is_api_user else (
             group.get("user_platform")
             or detail.get("display_platform")
@@ -662,9 +662,9 @@ class HTMLReportGenerator:
         icon = "✓" if ok else "✗"
         title_style = "" if ok else ' style="color:var(--red)"'
 
-        user_label = user_id
-        if platform and user_id:
-            user_label = f"{user_id} · {HTMLReportGenerator._format_platform(platform)}"
+        user_label = user_key
+        if platform and user_key:
+            user_label = f"{user_key} · {HTMLReportGenerator._format_platform(platform)}"
         # 悬停 TIP：补充 u-tag 未显示的 IP / 账号 / 姓名，有值才加行
         tip_rows = []
         for label, val in (
@@ -680,7 +680,7 @@ class HTMLReportGenerator:
         tip_html = f'<span class="u-tip">{"".join(tip_rows)}</span>' if tip_rows else ""
         user_tag = (
             f'<span class="u-tag" style="background:{user_color}">{_esc(user_label)}{tip_html}</span>'
-            if user_id else ""
+            if user_key else ""
         )
         method_label = (
             f'<span class="g-method">{_esc(group["method_label"])}</span>'
@@ -715,7 +715,7 @@ class HTMLReportGenerator:
 
         anchor_attr = f' id="{anchor_id}"' if anchor_id else ""
         return f'''
-    <div class="group {state_class}"{anchor_attr} data-user="{_esc(user_id)}">
+    <div class="group {state_class}"{anchor_attr} data-user="{_esc(user_key)}">
         <div class="group-header" onclick="tg(this)">
             <span class="chevron">▶</span>
             <span class="g-icon">{icon}</span>
@@ -751,19 +751,19 @@ class HTMLReportGenerator:
 
     @staticmethod
     def _render_error(log: Dict[str, Any]) -> str:
-        """渲染 error 类型日志（带 user_id，切换用户时只显示对应错误）。"""
+        """渲染 error 类型日志（带 user_key，切换用户时只显示对应错误）。"""
         time_str = log.get("time", "")
-        user_id = log.get("user_id", "") or ""
-        scope_class = "" if user_id else " global-error"
+        user_key = log.get("user_key", "") or ""
+        scope_class = "" if user_key else " global-error"
         user_tag = ""
-        if user_id:
-            color = HTMLReportGenerator._get_user_color(user_id)
+        if user_key:
+            color = HTMLReportGenerator._get_user_color(user_key)
             user_tag = (
                 f'<span class="u-tag" style="background:{color}">'
-                f'{_esc(user_id)}</span>'
+                f'{_esc(user_key)}</span>'
             )
         return (
-            f'<div class="error-entry{scope_class}" data-user="{_esc(user_id)}">'
+            f'<div class="error-entry{scope_class}" data-user="{_esc(user_key)}">'
             f'<div class="err-head">{user_tag}<span class="t">{_esc(time_str)}</span>'
             f'<span class="err-badge">⚠ 错误</span></div>'
             f'<pre class="err-body">{HTMLReportGenerator._format_error_body_html(log.get("error", ""))}</pre>'
@@ -791,22 +791,22 @@ class HTMLReportGenerator:
                         has_screenshot = True
                         break
             if has_screenshot:
-                user_id = log.get("args", {}).get("user_id", "")
-                if user_id:
-                    users_with_step_screenshot.add(user_id)
+                user_key = log.get("args", {}).get("user_key", "")
+                if user_key:
+                    users_with_step_screenshot.add(user_key)
 
-        filtered = [s for s in screenshots if s.get("user_id", "") not in users_with_step_screenshot]
+        filtered = [s for s in screenshots if s.get("user_key", "") not in users_with_step_screenshot]
         if not filtered:
             return ""
 
         items = []
         for shot in filtered:
             base64_data = shot.get("base64", "")
-            user_id = shot.get("user_id", "")
+            user_key = shot.get("user_key", "")
             items.append(
                 f'<div class="shot" onclick="showImage(this.querySelector(\'img\').src)">'
-                f'<img src="data:image/png;base64,{base64_data}" alt="{_esc(user_id)}">'
-                f'<span class="cap">📷 {_esc(user_id)}</span></div>'
+                f'<img src="data:image/png;base64,{base64_data}" alt="{_esc(user_key)}">'
+                f'<span class="cap">📷 {_esc(user_key)}</span></div>'
             )
 
         title = "📸 用户截图" if is_api_failure else "📸 其他用户截图"
@@ -817,8 +817,8 @@ class HTMLReportGenerator:
     </div>'''
 
     @staticmethod
-    def _active_user_ids_from_logs(logs: List[Dict[str, Any]]) -> set:
-        """从执行日志中收集真正有活动的用户 ID。
+    def _active_user_keys_from_logs(logs: List[Dict[str, Any]]) -> set:
+        """从执行日志中收集真正有活动的用户键。
 
         用于过滤未调用过的 API 用户（如自动创建的 userB_api）。
         """
@@ -826,13 +826,13 @@ class HTMLReportGenerator:
         for log in logs:
             log_type = log.get("type", "")
             if log_type in {"aw_call", "aw_log"}:
-                user_id = (log.get("args") or {}).get("user_id", "")
-                if user_id:
-                    active.add(user_id)
+                user_key = (log.get("args") or {}).get("user_key", "")
+                if user_key:
+                    active.add(user_key)
             elif log_type in {"screenshot", "error"}:
-                user_id = log.get("user_id", "")
-                if user_id:
-                    active.add(user_id)
+                user_key = log.get("user_key", "")
+                if user_key:
+                    active.add(user_key)
         return active
 
     @staticmethod
@@ -847,8 +847,8 @@ class HTMLReportGenerator:
         - API 用户（*_api）：仅当日志中确有活动时才保留，避免未调用却出现在过滤按钮里
         """
         collected: Dict[str, Dict[str, Any]] = {}
-        for user_id, detail in (user_details or {}).items():
-            collected[user_id] = dict(detail or {})
+        for user_key, detail in (user_details or {}).items():
+            collected[user_key] = dict(detail or {})
 
         # 先读取资源申请阶段的原始响应，兼容 data/resources 或直接字典结构。
         for log in logs:
@@ -864,10 +864,10 @@ class HTMLReportGenerator:
             resources = payload.get("data") or payload.get("resources") or payload
             if not isinstance(resources, dict):
                 continue
-            for user_id, resource in resources.items():
+            for user_key, resource in resources.items():
                 if not isinstance(resource, dict):
                     continue
-                current = collected.setdefault(user_id, {})
+                current = collected.setdefault(user_key, {})
                 for key, value in resource.items():
                     if value not in (None, "") and not current.get(key):
                         current[key] = value
@@ -879,10 +879,10 @@ class HTMLReportGenerator:
             if log.get("type") not in {"aw_call", "aw_log"}:
                 continue
             args = log.get("args", {})
-            user_id = args.get("user_id", "")
-            if not user_id:
+            user_key = args.get("user_key", "")
+            if not user_key:
                 continue
-            current = collected.setdefault(user_id, {})
+            current = collected.setdefault(user_key, {})
             for key, value in {
                 "name": args.get("user_name", ""),
                 "ip": args.get("user_ip", ""),
@@ -894,11 +894,11 @@ class HTMLReportGenerator:
                     current[key] = value
 
         # 未使用的 API 用户不进报告过滤按钮 / 用户列表
-        active_ids = HTMLReportGenerator._active_user_ids_from_logs(logs)
+        active_ids = HTMLReportGenerator._active_user_keys_from_logs(logs)
         return {
-            user_id: detail
-            for user_id, detail in collected.items()
-            if (not user_id.endswith("_api")) or (user_id in active_ids)
+            user_key: detail
+            for user_key, detail in collected.items()
+            if (not user_key.endswith("_api")) or (user_key in active_ids)
         }
 
     @staticmethod
@@ -907,15 +907,15 @@ class HTMLReportGenerator:
     ) -> str:
         """构建可换行的用户资源卡片区，避免用户过多时挤压头部。"""
         resource_users = [
-            (user_id, detail)
-            for user_id, detail in user_details.items()
-            if not user_id.endswith("_api")
+            (user_key, detail)
+            for user_key, detail in user_details.items()
+            if not user_key.endswith("_api")
         ]
         if not resource_users:
             return ""
 
         cards = []
-        for user_id, detail in resource_users:
+        for user_key, detail in resource_users:
             platform = detail.get("display_platform") or detail.get("device_type") or detail.get("platform", "")
             name = str(detail.get("name", ""))
             ip = str(detail.get("ip", ""))
@@ -927,9 +927,9 @@ class HTMLReportGenerator:
                 '<div class="resource-meta">资源信息未返回</div>'
             )
             cards.append(
-                f'<div class="resource-card" data-user="{_esc(user_id)}">'
-                f'<div class="resource-card-top"><span class="dot" style="background:{HTMLReportGenerator._get_user_color(user_id)}"></span>'
-                f'<strong>{_esc(user_id)}</strong>'
+                f'<div class="resource-card" data-user="{_esc(user_key)}">'
+                f'<div class="resource-card-top"><span class="dot" style="background:{HTMLReportGenerator._get_user_color(user_key)}"></span>'
+                f'<strong>{_esc(user_key)}</strong>'
                 f'<span class="platform-badge">{_esc(HTMLReportGenerator._format_platform(platform))}</span></div>'
                 f'{name_html}{ip_html}</div>'
             )
@@ -954,7 +954,7 @@ class HTMLReportGenerator:
         error_msg: str = "",
         is_api_failure: bool = False,
         user_details: Optional[Dict[str, Dict[str, Any]]] = None,
-        error_user_id: str = "",
+        error_user_key: str = "",
         suppress_error_box: bool = False,
     ) -> None:
         """生成 HTML 报告。"""
@@ -1009,9 +1009,9 @@ class HTMLReportGenerator:
         error_box = ""
         if error_msg and not suppress_error_box:
             error_html = HTMLReportGenerator._format_error_body_html(error_msg)
-            if error_user_id:
+            if error_user_key:
                 error_box = (
-                    f'<div class="error-box" data-user="{_esc(error_user_id)}">'
+                    f'<div class="error-box" data-user="{_esc(error_user_key)}">'
                     f'{error_html}</div>'
                 )
             else:
@@ -1435,7 +1435,7 @@ function filterUser(btn, uid) {
     document.querySelectorAll('.group').forEach(g => {
         g.classList.toggle('match-user', g.dataset.user === uid);
     });
-    // 有用户归属的错误跟随用户过滤；无 user_id 的全局错误由 CSS 保持显示
+    // 有用户归属的错误跟随用户过滤；无 user_key 的全局错误由 CSS 保持显示
     document.querySelectorAll('.error-entry, .error-box').forEach(el => {
         el.classList.toggle('match-user', el.dataset.user === uid);
     });

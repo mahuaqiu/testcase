@@ -255,7 +255,7 @@ class TestagentClient:
         platform: str,
         actions: List[Dict[str, Any]],
         device_id: Optional[str] = None,
-        user_id: Optional[str] = None,
+        user_key: Optional[str] = None,
         config: Optional[Dict[str, Any]] = None,
         level: Optional[str] = None,
         window: Optional[Dict[str, Any]] = None,
@@ -267,7 +267,7 @@ class TestagentClient:
             platform: 平台类型（web/windows/mac/ios/android）。
             actions: 动作列表。
             device_id: 设备 ID（移动端必填）。
-            user_id: 用户标识。
+            user_key: 用户键。
             config: 任务配置。
             level: 执行层级（仅 Web 平台，browser/system）。
             window: 窗口定位参数（仅 Windows 平台，如 {"class": "HwmMainWndClass"}）。
@@ -290,8 +290,9 @@ class TestagentClient:
 
         if device_id:
             task_request["device_id"] = device_id
-        if user_id:
-            task_request["user_id"] = user_id
+        if user_key:
+            # Worker 的 TaskRequest 没有声明这个字段，收到后会忽略；字段名随框架统一叫 user_key
+            task_request["user_key"] = user_key
         if config:
             task_request["config"] = config
         if level:
@@ -306,7 +307,7 @@ class TestagentClient:
         platform: str,
         actions: List[Dict[str, Any]],
         device_id: Optional[str] = None,
-        user_id: Optional[str] = None,
+        user_key: Optional[str] = None,
         config: Optional[Dict[str, Any]] = None,
         window: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
@@ -319,8 +320,8 @@ class TestagentClient:
 
         if device_id:
             task_request["device_id"] = device_id
-        if user_id:
-            task_request["user_id"] = user_id
+        if user_key:
+            task_request["user_key"] = user_key
         if config:
             task_request["config"] = config
         if window:

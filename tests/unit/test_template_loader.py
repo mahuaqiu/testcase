@@ -42,7 +42,7 @@ def test_load_template_or_raise_message(tmp_path, monkeypatch):
 
     def _user():
         return SimpleNamespace(
-            user_id="userA", platform="windows", account="a", password="p",
+            user_key="userA", platform="windows", account="a", password="p",
             name="测试用户", ip="127.0.0.1", _get_ui_platform=lambda: "windows",
         )
 
@@ -70,7 +70,7 @@ def test_load_template_or_raise_returns_base64(tmp_path, monkeypatch):
 
     def _user():
         return SimpleNamespace(
-            user_id="userA", platform="windows", account="a", password="p",
+            user_key="userA", platform="windows", account="a", password="p",
             name="测试用户", ip="127.0.0.1", _get_ui_platform=lambda: "windows",
         )
 
