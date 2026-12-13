@@ -6,7 +6,11 @@
 2. YAML 解析失败 / 顶层非 dict / 条目非法时，写 warning 到报告日志
    （ReportLogger），不允许静默吞掉；
 3. 区域名查不到时抛出带明确指引的异常，而不是返回 None 静默丢弃 region。
+4. get_instance() 走无锁快路径 + 双检锁：已初始化不碰锁，并发只初始化一次。
 """
+
+import threading
+import time
 
 import pytest
 
@@ -111,6 +115,68 @@ def test_resolve_region_unknown_name_raises_clear_error(tmp_path):
     assert "web" in message
     assert "good" in message, "报错应列出可用区域名"
     assert "config/regions" in message, "报错应指出配置文件位置"
+
+
+class _CountingLock:
+    """记录加锁次数的替身锁，用于验证快路径不碰锁。"""
+
+    def __init__(self):
+        self.enter_count = 0
+
+    def __enter__(self):
+        self.enter_count += 1
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_get_instance_fast_path_skips_lock(monkeypatch):
+    """已初始化后 get_instance() 走无锁快路径，不再加锁。"""
+    RegionManager.reload()
+    assert RegionManager.get_instance() is RegionManager._instance
+
+    counting_lock = _CountingLock()
+    monkeypatch.setattr(RegionManager, "_instance_lock", counting_lock)
+
+    for _ in range(10):
+        assert RegionManager.get_instance() is RegionManager._instance
+
+    assert counting_lock.enter_count == 0
+
+
+def test_get_instance_concurrent_init_only_once(monkeypatch):
+    """并发首次获取时只初始化一次，且所有线程拿到同一实例。"""
+    RegionManager.reload()
+
+    load_calls = []
+    real_load_all = RegionManager._load_all
+
+    def slow_load_all(self):
+        load_calls.append(threading.get_ident())
+        time.sleep(0.05)  # 拉长初始化窗口，放大竞态
+        real_load_all(self)
+
+    monkeypatch.setattr(RegionManager, "_load_all", slow_load_all)
+
+    thread_count = 16
+    barrier = threading.Barrier(thread_count)
+    instances = []
+
+    def worker():
+        barrier.wait()
+        instances.append(RegionManager.get_instance())
+
+    threads = [threading.Thread(target=worker) for _ in range(thread_count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(load_calls) == 1, f"应只初始化一次，实际 {len(load_calls)} 次"
+    assert len(instances) == thread_count
+    assert all(instance is instances[0] for instance in instances)
+    assert instances[0] is RegionManager._instance
 
 
 def test_resolve_region_none_and_list_passthrough(tmp_path):

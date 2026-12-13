@@ -30,7 +30,17 @@ class RegionManager:
 
     @classmethod
     def get_instance(cls) -> "RegionManager":
-        """获取单例实例。"""
+        """获取单例实例（无锁快路径 + 双检锁）。
+
+        快路径：已初始化时直接返回，不碰锁（绝大多数调用走这里）；
+        慢路径：进锁后再确认一次，保证并发下只初始化一次。
+        """
+        # 快路径：_instance 在 _load_all() 之后才发布，读到的必然是初始化完成的实例
+        instance = cls._instance
+        if instance is not None:
+            return instance
+
+        # 慢路径：等锁期间可能已被其他线程初始化，进锁后双检
         with cls._instance_lock:
             if cls._instance is None:
                 instance = cls()
