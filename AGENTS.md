@@ -148,6 +148,14 @@ BaseAW 封装了 testagent_client 调用，自动传入 platform，失败时抛�
 | `stop_app(app_id)` | 关闭应用 |
 | `navigate(url)` | 导航 URL（Web） |
 
+**图像匹配的颜色校验**：所有图像类方法（`image_*`、`ocr_*_same_row_image`）支持 `check_color` 参数，
+默认 `True`（灰度相似度和颜色相似度都达标才命中）。模板形状固定但颜色会随状态/主题变化时传
+`check_color=False`，只用灰度相似度判断；`confidence`（灰度阈值）照常生效：
+
+```python
+self.image_exist("images/muted.png", check_color=False)
+```
+
 ---
 
 ## 四、testcase 层编码规范
@@ -187,6 +195,45 @@ class TestClass:
 3. **docstring 格式**：`执行测试：{操作}，应{结果}`
 4. **测试方法只调用 AW 层**：不直接调用 testagent_client
 5. **每个测试文件独立**：一个文件对应一条用例
+
+### 4.3 assert 失败时报告如何关联到 AW 调用
+
+`ocr_exist` / `image_exist` / `ocr_get_text` / `ocr_get_position` / `ocr_*_same_row_*` 这类检查、取值方法
+无论找没找到都算执行成功（未命中时结果为空 / False），Worker 侧没有失败记录。断言失败时报告会按
+**失败的 assert 语句所在源码行**把断言关联到它求值的 AW 调用，并将这些行改判为失败：
+行变红并自动展开，显示未命中原因（最高相似度 / 颜色相似度 / 阈值）、屏幕实际识别到的文字、
+失败截图和模板图片，所在分组标记为失败。
+
+关联逻辑在 `common/assert_correlation.py`：每次 AW 调用都记录发起调用的源码位置（`call_site`，
+用例层调用为用例行，业务方法内部调用为 AW 文件里那一行），失败时从 traceback 定位 assert 语句，
+在它的行范围内（含为它求值的赋值语句）反查调用。
+
+适用写法：
+
+- 用例里直接断言原子方法：`assert userA.image_exist("x.png")`、`assert not userA.ocr_exist("弹窗")`
+- 先赋值再断言：`text = userA.ocr_get_text()` 之后 `assert "静音" in text`（只回溯同一代码块内最近的赋值语句）
+- AW 方法内部直接写 `assert self.ocr_exist(...)`：步骤的错误说明显示断言源码
+  （`断言失败：assert self.ocr_exist("首页")`），方法内部被断言的原子操作同样改判为失败
+- 断言业务方法的返回值：`assert userA.should_xxx()` / `ok = userA.do_xxx()` 后 `assert ok`，
+  业务方法本身没有失败步骤时，把该业务步骤标记为失败
+- `with parallel():` 块内业务方法的 assert 失败：只关联该用户的调用，不受其它用户交错写入的日志影响
+
+边界：
+
+- `assert a() and b()`：只标记返回值不符合预期的那个（返回 True 的 `a` 不会被标红）；
+  条件里含比较、运算等无法静态判断的结构时（`assert x() == 3`），行范围内的调用全部标记
+- 断言与之前的检查无关时不做关联，避免误标
+- 检查未命中但用例没有因此失败时（如 `if not userA.image_exist(...)`），该行保持成功，
+  行内直接显示未命中原因摘要（`get_text` / `get_position` / `same_row` 未命中同样显示）
+
+其它失败证据的展示约定：
+
+- 业务方法自己失败、但它发起的原子操作都成功时（方法体内 assert、HTTP 200 后响应体不是 JSON 等），
+  报告默认展开该步骤最后一条原子操作，让它的响应 / 识别结果直接可见
+- API AW 的响应体不是合法 JSON 时抛 `ApiError`（`GET 失败 [200]: 响应不是合法 JSON: …`），
+  不再是难懂的 `JSONDecodeError`
+- `exist` 类检查遇到传输异常 / Worker 失败时返回 False，报告里的失败行与普通原子操作一致
+  （用户信息、request_id、失败截图）
 
 ---
 

@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
+from common.assert_correlation import exception_summary
 from common.report_logger import ReportLogger
 
 if TYPE_CHECKING:
@@ -217,8 +218,10 @@ class ParallelActionError(Exception):
     def __init__(self, action: CallTask, original_error: Exception):
         self.action = action
         self.original_error = original_error
+        # AW 方法里直接写 assert 时异常没有消息，用失败的 assert 源码代替
         super().__init__(
-            f"{action.aw_name}.{action.method} (用户: {action.user_key}) 执行失败: {original_error}"
+            f"{action.aw_name}.{action.method} (用户: {action.user_key}) 执行失败: "
+            f"{exception_summary(original_error)}"
         )
 
 

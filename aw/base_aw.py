@@ -9,6 +9,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
+from common.assert_correlation import call_site, exception_summary
 from common.testagent_client import TestagentClient, is_retryable_transport_error
 from common.report_logger import ReportLogger
 from common.parallel import (
@@ -223,6 +224,7 @@ def _auto_log_aw_call(func):
                     call_id=call_id,
                     parent_call_id=parent_call_id,
                     display_name=display_name,
+                    call_site=call_site(),
                 )
 
                 return result
@@ -255,7 +257,8 @@ def _auto_log_aw_call(func):
 
                 # 记录失败日志
                 error_result = {
-                    "error": str(e),
+                    # AW 方法里直接写 assert 时异常没有消息，用失败的 assert 源码代替
+                    "error": exception_summary(e),
                     "error_type": "文件缺失" if isinstance(e, FileNotFoundError) else type(e).__name__,
                 }
                 # 只有截图来自业务方法自身时才记录到业务方法日志
@@ -275,6 +278,7 @@ def _auto_log_aw_call(func):
                     call_id=call_id,
                     parent_call_id=parent_call_id,
                     display_name=display_name,
+                    call_site=call_site(),
                 )
 
                 # 重新抛出异常
@@ -395,6 +399,19 @@ class BaseAW:
         frame = call_stack[-1]
         return frame["aw"], frame["call_id"], frame["display"]
 
+    def _take_error_screenshot(self, platform: str) -> str:
+        """失败时补拍屏幕截图并返回 base64，截图失败返回空串。
+
+        Web 平台使用 system 级别截图（截取原生对话框）。
+        """
+        try:
+            screenshot_kwargs: Dict[str, Any] = {}
+            if platform == "web":
+                screenshot_kwargs["level"] = "system"
+            return self.screenshot(**screenshot_kwargs)
+        except Exception:
+            return ""  # 截图失败不影响主流程
+
     def _execute_with_log(
         self,
         method: str,
@@ -488,6 +505,7 @@ class BaseAW:
 
         # 自动识别父级业务方法
         parent_aw, parent_call_id, parent_display = self._parent_call_info()
+        site = call_site()
         logger = ReportLogger.get_current()
         start_time = time.time()
 
@@ -523,14 +541,7 @@ class BaseAW:
                 request_id = _request_id_from_exception(e)
 
                 # 补拍失败截图（Worker 仍可达时可成功）
-                error_screenshot = ""
-                try:
-                    screenshot_kwargs = {}
-                    if platform == "web":
-                        screenshot_kwargs["level"] = "system"
-                    error_screenshot = self.screenshot(**screenshot_kwargs)
-                except Exception:
-                    pass  # 截图失败不影响主流程
+                error_screenshot = self._take_error_screenshot(platform)
 
                 error_result: Dict[str, Any] = {"error": str(e)}
                 if request_id:
@@ -555,6 +566,7 @@ class BaseAW:
                     request_id=request_id,
                     parent_call_id=parent_call_id,
                     parent_display=parent_display,
+                    call_site=site,
                 )
             raise
 
@@ -576,11 +588,7 @@ class BaseAW:
             error_screenshot = result.get("error_screenshot", "")
             if not error_screenshot:
                 # Worker 没返回，手动截图
-                # Web 平台需要 system 级别截图（截取原生对话框）
-                screenshot_kwargs = {}
-                if platform == "web":
-                    screenshot_kwargs["level"] = "system"
-                error_screenshot = self.screenshot(**screenshot_kwargs)
+                error_screenshot = self._take_error_screenshot(platform)
             if error_screenshot:
                 action_result["error_screenshot"] = error_screenshot
 
@@ -632,6 +640,7 @@ class BaseAW:
             request_id=request_id,
             parent_call_id=parent_call_id,
             parent_display=parent_display,
+            call_site=site,
         )
 
         # 记录 worker 调用日志（用于调试，报告中不显示）
@@ -898,6 +907,8 @@ class BaseAW:
             target_index: 目标图片索引（从 0 开始），默认 0。
             row_tolerance: 水平带范围（像素），默认 20。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             timeout: 超时时间（秒），默认 5。
             offset: 点击偏移量 {"x": 0, "y": 0}。
             click_duration: 点击持续时间（毫秒），用于长按。0=普通点击，>0=长按指定时间。
@@ -911,6 +922,7 @@ class BaseAW:
             "image_base64": image_base64,
             **self._same_row_params(kwargs),
             "threshold": kwargs.get("confidence", 0.9),
+            **self._check_color_param(kwargs),
             "timeout": kwargs.get("timeout", 5) * 1000,
         }
         if "offset" in kwargs:
@@ -968,6 +980,8 @@ class BaseAW:
             target_index: 目标图片索引（从 0 开始），默认 0。
             row_tolerance: 水平带范围（像素），默认 20。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             timeout: 超时时间（秒），默认 5。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
 
@@ -982,6 +996,7 @@ class BaseAW:
             "image_base64": image_base64,
             **self._same_row_params(kwargs),
             "threshold": kwargs.get("confidence", 0.9),
+            **self._check_color_param(kwargs),
             "timeout": kwargs.get("timeout", 5) * 1000,
         }
         resolved = self._resolve_region(kwargs.get("region"))
@@ -1087,8 +1102,14 @@ class BaseAW:
         platform = self._platform_of_user()
 
         parent_aw, parent_call_id, parent_display = self._parent_call_info()
+        site = call_site()
         logger = ReportLogger.get_current()
         start_time = time.time()
+
+        user_key = self.user.user_key if self.user else ""
+        user_account = self.user.account if self.user else ""
+        user_name = self.user.name if self.user else ""
+        user_ip = self.user.ip if self.user else ""
 
         # 需要 device_id 的平台才透传
         device_id = None
@@ -1110,17 +1131,27 @@ class BaseAW:
             )
         except Exception as e:
             duration_ms = int((time.time() - start_time) * 1000)
+            # exist 类不向上抛异常，传输层错误在这里就是最终结果：
+            # 与 _execute_sync 的失败记录保持一致（用户信息、request_id、失败截图）
+            request_id = _request_id_from_exception(e)
+            error_result: Dict[str, Any] = {"error": str(e)}
+            if request_id:
+                error_result["request_id"] = request_id
+            error_screenshot = self._take_error_screenshot(platform)
+            if error_screenshot:
+                error_result["error_screenshot"] = error_screenshot
             logger.log_aw_call(
                 aw_name=self._aw_name,
                 method=method,
-                args=log_args,
+                args={"user_key": user_key, "user_account": user_account, "user_name": user_name, "user_ip": user_ip, **log_args},
                 success=False,
-                result={"error": str(e)},
+                result=error_result,
                 duration_ms=duration_ms,
                 parent_aw=parent_aw,
-                request_id=_request_id_from_exception(e),
+                request_id=request_id,
                 parent_call_id=parent_call_id,
                 parent_display=parent_display,
+                call_site=site,
             )
             # exist 方法不抛异常，返回 False
             return {"exists": False}
@@ -1131,6 +1162,14 @@ class BaseAW:
         success = action_result.get("status") == "success"
         # 提取 request_id（用于问题定位）
         request_id = action_result.get("request_id", "")
+
+        # 失败时与 _execute_sync 一致：优先用 Worker 返回的失败截图，没有则手动截图
+        if not success:
+            error_screenshot = result.get("error_screenshot", "")
+            if not error_screenshot:
+                error_screenshot = self._take_error_screenshot(platform)
+            if error_screenshot:
+                action_result["error_screenshot"] = error_screenshot
 
         # 解析 output 中的 exists 结果
         # output 可能是 dict（已解析）或 str（JSON 字串）
@@ -1163,11 +1202,12 @@ class BaseAW:
             full_result["error_type"] = action_result["error_type"]
         if action_result.get("diagnostic"):
             full_result["diagnostic"] = action_result["diagnostic"]
-
-        user_key = self.user.user_key if self.user else ""
-        user_account = self.user.account if self.user else ""
-        user_name = self.user.name if self.user else ""
-        user_ip = self.user.ip if self.user else ""
+        if "error_screenshot" in action_result:
+            full_result["error_screenshot"] = action_result["error_screenshot"]
+        if "region_screenshot" in action_result:
+            full_result["region_screenshot"] = action_result["region_screenshot"]
+        if request_id:
+            full_result["request_id"] = request_id
 
         logger.log_aw_call(
             aw_name=self._aw_name,
@@ -1180,6 +1220,7 @@ class BaseAW:
             request_id=request_id,
             parent_call_id=parent_call_id,
             parent_display=parent_display,
+            call_site=site,
         )
 
         logger.log_worker_call(
@@ -1286,7 +1327,7 @@ class BaseAW:
     def _image_params(self, kwargs: dict) -> dict:
         """构建 Image 类 action 的通用参数。
 
-        包含：timeout、threshold(默认0.9)、index、offset、region、level、monitor
+        包含：timeout、threshold(默认0.9)、index、offset、region、level、monitor、check_color
         """
         params = {
             "timeout": kwargs.get("timeout", 5) * 1000,
@@ -1304,7 +1345,16 @@ class BaseAW:
         resolved = self._resolve_region(kwargs.get("region"))
         if resolved:
             params["region"] = resolved
+        params.update(self._check_color_param(kwargs))
         return params
+
+    @staticmethod
+    def _check_color_param(kwargs: dict) -> dict:
+        """构建颜色校验参数：仅在显式关闭时携带 check_color=False。
+
+        Worker 默认开启颜色校验，不传即保持原行为，也兼容不认识该参数的旧 Worker。
+        """
+        return {"check_color": False} if kwargs.get("check_color") is False else {}
 
     def _same_row_params(self, kwargs: dict) -> dict:
         """构建 same_row 类 action 的通用参数。
@@ -1406,6 +1456,8 @@ class BaseAW:
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             timeout: 超时时间（秒），默认 5。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             index: 选择第几个匹配结果（从 0 开始）。
             offset: 点击偏移量 {"x": 0, "y": 0}。
             click_duration: 点击持续时间（毫秒），用于长按。0=普通点击，>0=长按指定时间。
@@ -1431,6 +1483,8 @@ class BaseAW:
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             timeout: 超时时间（秒），默认 5。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
             level: 执行层级（仅 Web），browser 或 system。
             monitor: 显示器编号（仅 Web，配合 level: system），1=主屏幕，2=副屏幕。
@@ -1450,6 +1504,8 @@ class BaseAW:
             negate: 断言不存在，True 时断言图像不存在。
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
             level: 执行层级（仅 Web），browser 或 system。
             monitor: 显示器编号（仅 Web，配合 level: system），1=主屏幕，2=副屏幕。
@@ -1470,6 +1526,8 @@ class BaseAW:
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             timeout: 超时时间（秒），默认 5。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             max_distance: 最大搜索距离（像素），默认 500。
             click_duration: 点击持续时间（毫秒），用于长按。0=普通点击，>0=长按指定时间。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
@@ -1492,6 +1550,8 @@ class BaseAW:
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             timeout: 超时时间（秒），默认 5。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             index: 选择第几个匹配结果（从 0 开始）。
             offset: 移动偏移量 {"x": 0, "y": 0}。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
@@ -1513,6 +1573,8 @@ class BaseAW:
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             timeout: 超时时间（秒），默认 5。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             index: 选择第几个匹配结果（从 0 开始）。
             offset: 点击偏移量 {"x": 0, "y": 0}。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
@@ -1534,6 +1596,8 @@ class BaseAW:
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             timeout: 超时时间（秒），默认 5。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             index: 选择第几个匹配结果（从 0 开始）。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
             level: 执行层级（仅 Web），browser 或 system。
@@ -1557,6 +1621,8 @@ class BaseAW:
             window_spec: 窗口定位参数（仅 Windows 平台），如 {"class": "HwmMainWndClass"} 或 {"title": "华为云会议"}。
             timeout: 超时时间（秒），默认 5。
             confidence: 匹置信度（0-1），默认 0.9。
+            check_color: 是否做颜色校验，默认 True。False 时只用灰度相似度判断（灰度达到 confidence 即命中），
+                用于形状固定但颜色随状态/主题变化的图片。
             region: 操作区域名称或坐标 [x1, y1, x2, y2]。
             level: 执行层级（仅 Web），browser 或 system。
             monitor: 显示器编号（仅 Web，配合 level: system），1=主屏幕，2=副屏幕。

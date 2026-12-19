@@ -631,9 +631,17 @@ def test_no_error_type_renders_plain():
 
 
 def test_empty_ocr_info_hint_on_failure():
-    log = _fail_log(result={"error": "e", "error_type": "文本未找到", "ocr_info": []})
+    log = _fail_log(method="ocr_wait", result={"error": "e", "error_type": "文本未找到", "ocr_info": []})
     html = HTMLReportGenerator._render_row_detail(log)
     assert 'OCR 未识别到任何文字' in html
+
+
+def test_empty_ocr_hint_skipped_for_image_methods():
+    """纯 image_* 匹配不做 OCR，失败时不显示"未识别到任何文字"的误导提示。"""
+    log = _fail_log(result={"error": "e", "error_type": "相似度不足", "ocr_info": []})
+    html = HTMLReportGenerator._render_row_detail(log)
+    assert 'OCR 未识别到任何文字' not in html
+    assert "OCR 识别结果" not in html
 
 
 def test_empty_ocr_hint_skipped_for_non_find_methods():

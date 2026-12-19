@@ -189,7 +189,8 @@ class ReportLogger:
         call_id: str = "",  # 业务方法本次调用的唯一 ID
         parent_call_id: str = "",  # 所属父级业务方法调用的唯一 ID
         display_name: str = "",  # 业务方法显示名（docstring 首行）
-        parent_display: str = ""  # 父级业务方法显示名
+        parent_display: str = "",  # 父级业务方法显示名
+        call_site: Optional[tuple] = None,  # 用例层直接调用的源码位置 (文件路径, 行号)
     ) -> None:
         """记录 AW 方法调用。
 
@@ -209,6 +210,9 @@ class ReportLogger:
             parent_call_id: 所属父级业务方法调用的唯一 ID，报告据此精确分组。
             display_name: 业务方法显示名（docstring 首行），报告标题自动使用。
             parent_display: 父级业务方法显示名，用于缺失父日志时重建分组标题。
+            call_site: 发起本次调用的源码位置 (文件路径, 行号)：用例层调用为用例行，
+                业务方法内部调用为 AW 文件里发起调用的那一行；调用来自 hooks 等没有
+                用户代码栈帧的场景时为 None。assert 失败时据此关联到具体调用。
         """
         with self._lock:
             log_entry = {
@@ -228,7 +232,8 @@ class ReportLogger:
                 "call_id": call_id,
                 "parent_call_id": parent_call_id,
                 "display_name": display_name,
-                "parent_display": parent_display
+                "parent_display": parent_display,
+                "call_site": call_site,
             }
             self._logs.append(log_entry)
             # 追踪失败的 AW 调用
@@ -247,6 +252,103 @@ class ReportLogger:
             else:
                 sys.stderr.write(f"{time_str} {aw_name}.{method}() {status_icon} {duration_ms}ms\n")
             sys.stderr.flush()
+
+    def mark_calls_failed(
+        self,
+        filename: str,
+        line_ranges: List[tuple],
+        error: str,
+        user_key: str = "",
+        falsy_ranges: Optional[List[tuple]] = None,
+    ) -> List[Dict[str, Any]]:
+        """把 assert 失败关联到它求值的 AW 调用，并将这些调用标记为失败。
+
+        从日志末尾向前找源码行落在给定范围内的调用：
+        - 原子操作：Worker 对 exist / get_text 这类检查返回的是 success，报告里原本是一行
+          绿色且折叠的记录，断言失败后看不出"为什么没找到"。这里把它们改判为失败行，
+          补上断言说明和该用户的失败截图，让报告按失败样式展开相似度、OCR 识别结果和截图。
+        - 业务方法：`assert userA.should_xxx()` 断言的是业务方法的返回值，它内部的原子操作
+          行号不在断言语句上；没有原子操作可标记时，把最近一条业务方法标记为失败。
+
+        Args:
+            filename: assert 语句所在文件（用例文件或 AW 文件）的路径。
+            line_ranges: 断言语句（及为其求值的赋值语句）的行范围列表 [(首行, 末行)]。
+            error: 断言失败说明，写入被标记记录的错误信息。
+            user_key: 只关联该用户的调用。并行执行时多个用户的调用交错写日志，
+                assert 写在 AW 方法内部或来自并行块时据此限定范围；空串表示不限制。
+            falsy_ranges: 断言条件里期望为假的调用的行范围；None 表示条件无法静态判定。
+                给出时 exist 类检查的结果符合断言预期（如 `assert a() and b()` 里返回 True 的 a）
+                不标记，只标记真正让断言失败的那些。
+
+        Returns:
+            被标记的日志列表（时间正序）。
+        """
+        marked: List[Dict[str, Any]] = []
+        business_rows: List[Dict[str, Any]] = []  # 范围内的业务方法日志（时间倒序）
+        with self._lock:
+            screenshots = {
+                log.get("user_key"): log.get("base64")
+                for log in self._logs
+                if log.get("type") == "screenshot"
+            }
+            # 失败调用里 Worker 返回的截图同样可用
+            for log in self._logs:
+                if log.get("type") != "aw_call":
+                    continue
+                shot = (log.get("result") or {}).get("error_screenshot")
+                if shot and len(shot) > 100:
+                    screenshots.setdefault((log.get("args") or {}).get("user_key"), shot)
+
+            def _mark_failed(log: Dict[str, Any]) -> None:
+                log["success"] = False
+                log["assert_failed"] = True
+                result = log.setdefault("result", {})
+                result["error"] = error
+                shot = screenshots.get((log.get("args") or {}).get("user_key"))
+                if shot and len(shot) > 100 and not result.get("error_screenshot"):
+                    result["error_screenshot"] = shot
+                self._last_failed_aw = log
+                marked.append(log)
+
+            parents: set = set()  # 断言求值的业务方法的 call_id，其内部调用不按断言行匹配
+            for log in reversed(self._logs):
+                if log.get("type") != "aw_call":
+                    continue  # worker_call / step / screenshot 等非 AW 调用日志
+                args = log.get("args") or {}
+                if user_key and args.get("user_key") and args["user_key"] != user_key:
+                    continue  # 其它用户的调用与本次断言无关（并行交错写入）
+                if log.get("parent_call_id") in parents:
+                    continue
+                site = log.get("call_site")
+                in_range = bool(site) and site[0] == filename and any(
+                    first <= site[1] <= last for first, last in line_ranges
+                )
+                if log.get("is_business_method"):
+                    if not log.get("success"):
+                        # AW 方法内部的 assert 抛出时业务方法已失败，继续找它内部的原子操作
+                        continue
+                    if not in_range:
+                        break
+                    business_rows.append(log)
+                    if log.get("call_id"):
+                        parents.add(log["call_id"])
+                    continue
+                if not in_range:
+                    break  # 已越过本次断言求值的调用区间
+                exists = (log.get("result") or {}).get("exists")
+                if falsy_ranges is not None and exists is not None:
+                    expected_falsy = any(
+                        first <= site[1] <= last for first, last in falsy_ranges
+                    )
+                    if bool(exists) != expected_falsy:
+                        continue  # 该检查的结果符合断言预期，不是让断言失败的那一个
+                _mark_failed(log)
+
+            if not marked and business_rows:
+                # and / or 链里最后求值的那个就是让断言失败的那个
+                _mark_failed(business_rows[0])
+        marked.reverse()
+        return marked
 
     def log_worker_call(
         self,

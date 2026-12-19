@@ -19,8 +19,10 @@ from common.user import User
 from common.users_marker import parse_users_requirement, validate_companion_platforms
 from common.hooks_resolver import HooksResolver
 from common.keepalive import KeepAliveManager
+from common.assert_correlation import assert_description, failing_assert, failing_user_key
 from common.report_logger import ReportLogger
 from common.report_generator import HTMLReportGenerator
+from common.utils import load_image_as_base64
 
 
 # ── Hook 异障类 ─────────────────────────────────────────
@@ -369,6 +371,47 @@ def pytest_runtest_makereport(item, call):
 
 # ── 辅助函数 ─────────────────────────────────────────
 
+def _attach_target_image(log: Dict[str, Any]) -> None:
+    """给被标记的 image_* 原子操作补上模板图片，报告里与屏幕截图并排展示。"""
+    image_path = (log.get("args") or {}).get("image_path")
+    if not image_path or log.get("target_image"):
+        return
+    log["target_image_path"] = image_path
+    log["target_image"] = load_image_as_base64(image_path) or ""
+
+
+def _correlate_assert(logger: ReportLogger, raised: BaseException, user_key: str = "") -> str:
+    """把 assert 失败关联到它求值的 AW 调用，并在报告中把这些调用标记为失败。
+
+    `assert userA.image_exist("x.png")`、AW 方法内部的 `assert self.ocr_exist(...)` 这类断言
+    失败时，被断言的 AW 调用本身返回 success，报告里只有绿色记录，看不出失败的相似度 /
+    OCR 识别结果。这里定位失败的 assert 语句，把它（及其依赖的赋值语句）行范围内发起的
+    AW 调用标记为失败，报告据此按失败样式展开诊断信息。
+
+    Args:
+        logger: 当前用例的报告日志收集器。
+        raised: 抛出的 AssertionError。
+        user_key: 并行执行时失败调用所属的用户键；其它场景按 assert 所在的 AW 实例推断。
+
+    Returns:
+        被标记调用所属的用户键；未关联到或涉及多个用户时返回空串。
+    """
+    site = failing_assert(raised)
+    if site is None:
+        return ""
+    marked = logger.mark_calls_failed(
+        site.filename,
+        site.line_ranges,
+        error=assert_description(raised, site.source),
+        user_key=user_key or failing_user_key(raised),
+        falsy_ranges=site.falsy_ranges,
+    )
+    for log in marked:
+        _attach_target_image(log)
+    user_keys = {(log.get("args") or {}).get("user_key", "") for log in marked}
+    return user_keys.pop() if len(user_keys) == 1 else ""
+
+
 def _record_test_failure(
     logger: ReportLogger,
     error_text: str,
@@ -377,8 +420,9 @@ def _record_test_failure(
     """记录测试调用阶段的失败，并尽量关联到实际报错用户。
 
     并行异常按 action 分别记录，避免把包含全部用户错误的 traceback
-    随机归到最后完成的用户。测试方法中的直接 assert 等无 AW 归属错误
-    作为全局错误记录，用户过滤时仍然可见。
+    随机归到最后完成的用户；块内业务方法的 assert 失败同样关联到具体原子操作。
+    测试方法中的直接 assert 等无 AW 归属错误作为全局错误记录，用户过滤时仍然可见；
+    若能按源码行关联到具体 AW 调用，则沿用该调用的用户归属，并在报告中标记为失败。
 
     Args:
         logger: 当前用例的报告日志收集器。
@@ -393,6 +437,9 @@ def _record_test_failure(
         for error in parallel_errors:
             action = getattr(error, "action", None)
             user_key = getattr(action, "user_key", "") if action else ""
+            original_error = getattr(error, "original_error", None)
+            if isinstance(original_error, AssertionError):
+                _correlate_assert(logger, original_error, user_key=user_key)
             logger.log_error(str(error), user_key=user_key or None)
         return {"error_user_key": "", "suppress_error_box": True}
 
@@ -414,6 +461,12 @@ def _record_test_failure(
     error_user_key = (
         last_failed.get("args", {}).get("user_key", "") if last_failed else ""
     )
+    if isinstance(raised, AssertionError):
+        # 用例里直接 assert 原子方法 / 业务方法返回值，或 AW 方法内部 assert：
+        # 把失败关联到具体 AW 调用，报告展开其诊断信息
+        marked_user = _correlate_assert(logger, raised)
+        if marked_user:
+            error_user_key = marked_user
     logger.log_error(error_text, user_key=error_user_key or None)
     return {
         "error_user_key": error_user_key,

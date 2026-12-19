@@ -67,7 +67,8 @@ def test_budget_extends_read_timeout_over_default():
 
     _, kwargs = client.execute.call_args
     assert 190000 <= kwargs["config"]["timeout"] <= 200000
-    assert 125.0 < kwargs["timeout"] <= 215.0
+    # Windows 上 time.monotonic() 分辨率约 15ms，两次读数可能相同，浮点舍入会让结果略高于 215
+    assert 125.0 < kwargs["timeout"] <= 215.0 + 1e-6
 
 
 def test_no_budget_outside_parallel():

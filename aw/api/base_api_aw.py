@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional, TYPE_CHECKING
 import requests
 
 from aw.base_aw import BaseAW
+from common.assert_correlation import call_site
 from common.report_logger import ReportLogger
 
 if TYPE_CHECKING:
@@ -439,6 +440,7 @@ class BaseApiAW(BaseAW):
                     duration_ms=duration_ms,
                     parent_aw=parent_aw, parent_call_id=parent_call_id, parent_display=parent_display,
                     request_id=request_id,  # 请求头 x-request-id，可关联平台侧日志
+                    call_site=call_site(),
                 )
 
                 if not success:
@@ -462,6 +464,7 @@ class BaseApiAW(BaseAW):
                 duration_ms=duration_ms,
                 parent_aw=parent_aw, parent_call_id=parent_call_id, parent_display=parent_display,
                 request_id=request_id,  # 请求头 x-request-id，可关联平台侧日志
+                call_site=call_site(),
             )
 
             if not success:
@@ -484,6 +487,18 @@ class BaseApiAW(BaseAW):
                 request_id=request_id,  # 请求头 x-request-id，可关联平台侧日志
             )
             raise ApiError(method, 0, str(e)) from e
+
+    @staticmethod
+    def _decode_json(response: requests.Response, method: str) -> Dict[str, Any]:
+        """解析 JSON 响应体。
+
+        HTTP 行已按状态码记为成功，响应体不是合法 JSON 时抛出带状态码的 ApiError，
+        避免 AW 方法里冒出一条难懂的 JSONDecodeError。
+        """
+        try:
+            return response.json()
+        except ValueError as e:
+            raise ApiError(method, response.status_code, f"响应不是合法 JSON: {e}") from e
 
     def _get(
         self,
@@ -509,7 +524,7 @@ class BaseApiAW(BaseAW):
         params["ts"] = int(time.time())
 
         response = self._request_with_log("GET", url, params=params, headers=headers, need_token=need_token)
-        return response.json()
+        return self._decode_json(response, "GET")
 
     def _post(self, url: str, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """POST 请求。
@@ -525,7 +540,7 @@ class BaseApiAW(BaseAW):
         params = {"ts": int(time.time())}
 
         response = self._request_with_log("POST", url, params=params, json_data=data)
-        return response.json()
+        return self._decode_json(response, "POST")
 
     def _post_with_headers(
         self,
@@ -562,7 +577,7 @@ class BaseApiAW(BaseAW):
             headers=headers,
             need_token=need_token
         )
-        return response.json()
+        return self._decode_json(response, "POST")
 
     def _delete(self, url: str, params: Optional[Dict[str, Any]] = None) -> None:
         """DELETE 请求。

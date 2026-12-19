@@ -415,8 +415,43 @@ class HTMLReportGenerator:
     # ── 渲染 ─────────────────────────────────────────────
 
     @staticmethod
-    def _render_row(log: Dict[str, Any]) -> str:
-        """渲染组内单条原子操作（紧凑行 + 可展开详情）。"""
+    def _miss_diagnostic(result: Any) -> Dict[str, Any]:
+        """成功但未命中的检查类操作（exist / get_text / get_position / same_row）的未命中诊断。
+
+        这些操作无论是否命中 Worker 都返回 success，未命中时附带 diagnostic；
+        命中或真正失败时不附带，返回空字典。
+        """
+        if not isinstance(result, dict):
+            return {}
+        diagnostic = result.get("diagnostic")
+        if not isinstance(diagnostic, dict) or not diagnostic.get("message"):
+            return {}
+        return diagnostic
+
+    @staticmethod
+    def _render_miss_tag(result: Any) -> str:
+        """检查类原子操作未命中时的行内原因摘要。
+
+        exist / get_text / get_position / same_row 这类操作无论是否命中都返回 success，
+        用例没因此判失败时报告里是一行绿色记录；把 Worker 给出的未命中原因
+        （最高相似度 / 颜色分 / 识别到的文字条数）直接显示在行内，
+        不展开也能看到"为什么没找到"。
+        """
+        diagnostic = HTMLReportGenerator._miss_diagnostic(result)
+        message = str(diagnostic.get("message", ""))
+        if not message:
+            return ""
+        ocr_info = result.get("ocr_info")
+        if isinstance(ocr_info, list) and ocr_info:
+            message += f"（屏幕识别到 {len(ocr_info)} 条文字）"
+        return f'<span class="r-tag" title="{_esc(message)}">{_esc(message)}</span>'
+
+    @staticmethod
+    def _render_row(log: Dict[str, Any], force_open: bool = False) -> str:
+        """渲染组内单条原子操作（紧凑行 + 可展开详情）。
+
+        force_open: 记录本身成功但仍默认展开详情（所属业务方法失败、需要直接看到它的响应时）。
+        """
         if log.get("type") == "aw_log":
             message = log.get("message", "")
             level = log.get("level", "info")
@@ -452,10 +487,15 @@ class HTMLReportGenerator:
         else:
             args_text = HTMLReportGenerator._format_args_inline(args)
 
-        # 截图标记
+        # 截图标记（未命中的检查带区域截图时计入）
         error_screenshot = result.get("error_screenshot", "") if isinstance(result, dict) else ""
+        miss = bool(HTMLReportGenerator._miss_diagnostic(result))
+        region_screenshot = result.get("region_screenshot", "") if isinstance(result, dict) else ""
         target_image = log.get("target_image", "")
-        shot_count = sum(1 for s in (error_screenshot, target_image) if s and len(s) > 100)
+        shot_count = sum(
+            1 for s in (error_screenshot, region_screenshot if miss else "", target_image)
+            if s and len(s) > 100
+        )
         shot_html = f'<span class="r-shot">📷 {shot_count}</span>' if shot_count else ""
 
         row_classes = ["row"]
@@ -463,6 +503,8 @@ class HTMLReportGenerator:
             row_classes.append("fail")
         if duration >= _SLOW_MS:
             row_classes.append("slow")
+        # 未命中的检查在行内给出原因；被关联为断言失败的记录按失败样式在详情里展开
+        miss_tag = "" if not success else HTMLReportGenerator._render_miss_tag(result)
 
         row_html = (
             f'<div class="{" ".join(row_classes)}" onclick="td(this)">'
@@ -470,15 +512,16 @@ class HTMLReportGenerator:
             f'<span class="r-time">{_esc(time_str)}</span>'
             f'<span class="r-method">{_esc(method)}</span>'
             f'<span class="r-args">{_esc(args_text)}</span>'
+            f'{miss_tag}'
             f'{shot_html}'
             f'<span class="r-dur">{HTMLReportGenerator._format_duration(duration)}</span>'
             f'</div>'
         )
-        detail_html = HTMLReportGenerator._render_row_detail(log)
+        detail_html = HTMLReportGenerator._render_row_detail(log, force_open)
         return row_html + detail_html
 
     @staticmethod
-    def _render_row_detail(log: Dict[str, Any]) -> str:
+    def _render_row_detail(log: Dict[str, Any], force_open: bool = False) -> str:
         """渲染原子操作的展开详情（错误 / 请求响应 / OCR / 截图）。"""
         success = log.get("success", True)
         args = log.get("args", {})
@@ -570,10 +613,11 @@ class HTMLReportGenerator:
 
         # OCR 识别结果：有数据即显示（不再按方法名白名单门控）
         # 失败时标签按已批准效果图：文本类 ocr_* 方法显示"屏幕实际识别到"；
-        # 空识别提示仅对 find 类方法显示，避免 click/assert 等普通失败误标。
+        # 空识别提示只对会做 OCR 的方法显示（纯 image_* 匹配不做 OCR，没有"识别结果"可言），
+        # 避免 click/assert 等普通失败误标。
         ocr_info = result.get("ocr_info", [])
         method_name = str(log.get("method", ""))
-        is_find_method = method_name.startswith(("ocr_", "image_"))
+        runs_ocr = method_name.startswith("ocr_") or method_name == "image_click_near_text"
         if isinstance(ocr_info, list) and ocr_info:
             chips = []
             for item in ocr_info:
@@ -588,7 +632,7 @@ class HTMLReportGenerator:
             if chips:
                 label = "屏幕实际识别到" if (not success and str(log.get("method", "")).startswith("ocr_")) else "OCR 识别结果"
                 parts.append(f'<div class="ocr-box"><div class="k">{label}</div><div>{"".join(chips)}</div></div>')
-        elif not success and is_find_method:
+        elif not success and runs_ocr:
             error_type = result.get("error_type", "")
             hint = (
                 "OCR 服务未返回识别结果"
@@ -600,8 +644,11 @@ class HTMLReportGenerator:
                 f'<div class="ocr-empty-hint">{hint}</div></div>'
             )
 
-        # 截图（失败时）；同时检查 region_screenshot（区域截图）
-        if not success:
+        # 截图（失败时）；未命中的检查附带区域截图（如 same_row 的查找区域）时同样展示
+        has_region_shot = len(result.get("region_screenshot", "")) > 100 and bool(
+            HTMLReportGenerator._miss_diagnostic(result)
+        )
+        if not success or has_region_shot:
             shots = []
             error_screenshot = result.get("error_screenshot", "")
             region_screenshot = result.get("region_screenshot", "")
@@ -632,8 +679,19 @@ class HTMLReportGenerator:
 
         if not parts:
             return ""
-        open_class = " open" if not success else ""
+        open_class = " open" if (not success or force_open) else ""
         return f'<div class="row-detail{open_class}">{"".join(parts)}</div>'
+
+    @staticmethod
+    def _first_failed_method(group: Dict[str, Any]) -> str:
+        """分组树内第一条失败原子操作的方法名（含嵌套子组），没有则返回空串。"""
+        for candidate in HTMLReportGenerator._iter_group_tree(group):
+            if candidate.get("ok"):
+                continue
+            row = next((r for r in candidate["rows"] if not r.get("success", True)), None)
+            if row is not None:
+                return str(row.get("method", ""))
+        return ""
 
     @staticmethod
     def _render_group(
@@ -699,6 +757,23 @@ class HTMLReportGenerator:
             bar_html += f'<i class="f" style="width:{100 - ok_pct}%"></i>'
         bar_html += '</span>'
 
+        # 业务方法自身失败、但它发起的原子操作都成功时（方法体内 assert、HTTP 200 后解析失败等），
+        # 默认展开最后一条原子操作，让它的响应 / 识别结果直接可见
+        biz_log = group.get("biz_log")
+        force_open_row = None
+        if (
+            not ok
+            and biz_log is not None
+            and not biz_log.get("success", True)
+            and not any(child["ok"] for child in children)
+        ):
+            call_rows = [
+                r for r in rows
+                if r.get("type") == "aw_call" and not r.get("is_business_method")
+            ]
+            if call_rows and all(r.get("success", True) for r in call_rows):
+                force_open_row = call_rows[-1]
+
         # 组内内容：自身原子操作行与嵌套子卡片按时间交错排序
         items = [("row", r.get("time", ""), r) for r in rows]
         items += [("group", c.get("time", ""), c) for c in children]
@@ -706,7 +781,7 @@ class HTMLReportGenerator:
         parts = []
         for kind, _t, obj in items:
             if kind == "row":
-                parts.append(HTMLReportGenerator._render_row(obj))
+                parts.append(HTMLReportGenerator._render_row(obj, force_open=obj is force_open_row))
             else:
                 parts.append(HTMLReportGenerator._render_group(obj, "", depth + 1, user_details))
         rows_html = "".join(parts)
@@ -997,7 +1072,12 @@ class HTMLReportGenerator:
 
         first_failed_html = ""
         if first_failed:
-            label = first_failed.get("method_label") or first_failed["title"]
+            # "直接操作"兜底组没有方法标签，改用组内第一条失败原子操作的方法名
+            label = (
+                first_failed.get("method_label")
+                or HTMLReportGenerator._first_failed_method(first_failed)
+                or first_failed["title"]
+            )
             first_failed_html = (
                 '<div class="stat-sep"></div>'
                 f'<div class="stat"><span class="num small red">{_esc(label)}</span>'
@@ -1325,6 +1405,8 @@ body {
 .row.aw-log-error .r-args { color: #991b1b; }
 .row.aw-log-error .log-dot { color: #dc2626; }
 .r-shot { font-size: 11px; color: var(--blue); flex-shrink: 0; }
+/* 检查类原子操作未命中摘要（行内，琥珀色）：相似度 / 识别条数不用展开详情即可见 */
+.r-tag { flex: 0 1 auto; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; border-radius: 5px; background: #fef3c7; color: #b45309; font-size: 11px; font-family: var(--mono); }
 .r-dur { font-family: var(--mono); font-size: 11px; color: var(--ink-3); width: 56px; text-align: right; flex-shrink: 0; }
 .row.slow .r-dur { color: #d97706; font-weight: 700; }
 .row-empty { padding: 12px 40px; font-size: 12px; color: var(--ink-3); }
