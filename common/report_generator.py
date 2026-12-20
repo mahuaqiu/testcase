@@ -36,6 +36,39 @@ _TYPE_BADGE_STYLES = {
     "距离超限": "t-amber",
 }
 
+# 用户标签配色：下标 0 对应 userA，userA~userZ 按字母序各取一色，userAA 起循环复用。
+# 靠前的颜色两两区分度高（常用用户数内不易混淆）；与失败态红色相近的排在第 11 位起。
+_USER_TAG_PALETTE = (
+    "#3b82f6",  # 蓝色
+    "#22c55e",  # 绿色
+    "#8b5cf6",  # 紫色
+    "#f59e0b",  # 黄色
+    "#ec4899",  # 粉色
+    "#0d9488",  # 青色
+    "#ea580c",  # 橙色
+    "#65a30d",  # 黄绿色
+    "#0891b2",  # 湖蓝色
+    "#d946ef",  # 洋红色
+    "#e11d48",  # 玫红色
+    "#a16207",  # 金色
+    "#1e40af",  # 藏青色
+    "#3f6212",  # 橄榄绿
+    "#86198f",  # 紫红色
+    "#115e59",  # 深青色
+    "#9a3412",  # 棕色
+    "#9d174d",  # 酒红色
+    "#0369a1",  # 海蓝色
+    "#15803d",  # 深绿色
+    "#d97706",  # 琥珀色
+    "#0ea5e9",  # 天蓝色
+    "#5b21b6",  # 深紫色
+    "#155e75",  # 靛青色
+    "#b45309",  # 褐色
+    "#166534",  # 墨绿色
+)
+# 可取色的用户键：user + 连续字母（A=1 … Z=26，AA=27，以此类推）
+_USER_KEY_LETTERS = re.compile(r"user([A-Za-z]+)")
+
 
 def _esc(text: Any) -> str:
     """HTML 转义（所有用户数据渲染前必须经过）。"""
@@ -131,15 +164,19 @@ class HTMLReportGenerator:
 
     @staticmethod
     def _get_user_color(user_key: str) -> str:
-        """根据用户键返回标签颜色。"""
-        colors = {
-            "userA": "#3b82f6",  # 蓝色
-            "userB": "#22c55e",  # 绿色
-            "userC": "#8b5cf6",  # 紫色
-            "userD": "#f59e0b",  # 黄色
-        }
-        base_user_key = user_key.replace("_api", "")
-        return colors.get(base_user_key, "#6b7280")  # 默认灰色
+        """根据用户键返回标签颜色。
+
+        userA~userZ 按字母序取 _USER_TAG_PALETTE，userAA 起循环；
+        子用户键（userA_api、伴生键 userA_windows 等）与主用户 userA 同色；
+        不符合 user{字母} 命名的键回退灰色。
+        """
+        match = _USER_KEY_LETTERS.fullmatch(user_key.split("_")[0])
+        if match is None:
+            return "#6b7280"  # 默认灰色
+        ordinal = 0
+        for char in match.group(1).upper():
+            ordinal = ordinal * 26 + ord(char) - ord("A") + 1
+        return _USER_TAG_PALETTE[(ordinal - 1) % len(_USER_TAG_PALETTE)]
 
     @staticmethod
     def _format_platform(platform: str) -> str:

@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from aw.base_aw import BaseAW
 from common.report_generator import HTMLReportGenerator
 from common.report_logger import ReportLogger
@@ -130,6 +131,64 @@ def test_api_user_does_not_inherit_ui_device_type():
     assert "userA_api" in html
     assert "API/Web" not in html
     assert "userA_api · Web" not in html
+
+
+def test_user_tag_colors_cover_all_single_letter_users():
+    """userA~userZ 按字母序各取一色，userE 起不再回退灰色。"""
+    colors = [HTMLReportGenerator._get_user_color(f"user{chr(code)}") for code in range(65, 91)]
+
+    assert colors[:4] == ["#3b82f6", "#22c55e", "#8b5cf6", "#f59e0b"]
+    assert len(set(colors)) == 26
+    assert "#6b7280" not in colors
+    assert HTMLReportGenerator._get_user_color("userf") == colors[5]
+
+
+def test_multi_letter_user_tag_is_colored():
+    """用到 userFG 这类两位字母用户键的用例，标签循环复用调色板而非灰色。"""
+    get_color = HTMLReportGenerator._get_user_color
+    single_letter_colors = {get_color(f"user{chr(code)}") for code in range(65, 91)}
+
+    assert get_color("userFG") in single_letter_colors
+    assert get_color("userAA") in single_letter_colors
+
+
+def test_api_and_companion_users_share_main_user_color():
+    """userX_api 与伴生键 userX_windows 同为主用户的子键，取色与 userX 一致。"""
+    get_color = HTMLReportGenerator._get_user_color
+
+    assert get_color("userE_api") == get_color("userE")
+    assert get_color("userA_windows") == get_color("userA")
+    assert get_color("userE_harmony_pc") == get_color("userE")
+    assert get_color("userFG_mac") == get_color("userFG")
+
+
+def test_unrecognized_user_key_falls_back_to_gray():
+    """不符合 user{字母} 命名的键及其子键仍回退灰色。"""
+    get_color = HTMLReportGenerator._get_user_color
+
+    assert get_color("teacher") == "#6b7280"
+    assert get_color("teacher_windows") == "#6b7280"
+    assert get_color("") == "#6b7280"
+
+
+@pytest.mark.parametrize("user_key", ["userFG", "userA_windows"])
+def test_report_renders_colored_tag_by_user_key(user_key):
+    """两位字母键、伴生键的分组卡标签按取色规则着色，不再回退灰色。"""
+    group = {
+        "ok": True,
+        "rows": [],
+        "children": [],
+        "user_key": user_key,
+        "title": "入会",
+        "duration_ms": 10,
+        "total_rows": 0,
+        "fail_total": 0,
+        "fail_rows": 0,
+    }
+    html = HTMLReportGenerator._render_group(group, "g1")
+
+    assert f'style="background:{HTMLReportGenerator._get_user_color(user_key)}"' in html
+    assert 'style="background:#6b7280"' not in html
 
 
 def test_http_row_displays_status_and_response_body():
