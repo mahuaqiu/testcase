@@ -3,7 +3,7 @@
 from typing import Any, Dict, Optional
 
 from common.config_loader import ConfigLoader
-from common.testagent_client import TestagentClient
+from common.testagent_client import DEFAULT_READ_TIMEOUT, TestagentClient
 
 # 需要 device_id 的平台（worker 端通过 device_id 定位设备）
 PLATFORMS_NEED_DEVICE_ID = ("ios", "android", "harmony_pc", "harmony_mobile")
@@ -85,7 +85,7 @@ class User:
             config = ConfigLoader().load()
             testagent_config = config.get("testagent", {})
             connect_timeout = testagent_config.get("connect_timeout", 30)
-            read_timeout = testagent_config.get("read_timeout", 125)
+            read_timeout = testagent_config.get("read_timeout", DEFAULT_READ_TIMEOUT)
             self.client = TestagentClient(base_url, connect_timeout, read_timeout)
 
         # 加载 AW 实例

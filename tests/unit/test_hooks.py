@@ -1,5 +1,6 @@
 """Hooks 解析和执行测试。"""
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -8,8 +9,10 @@ from common.hooks_resolver import HooksResolver
 from conftest import (
     HookFailureError,
     _execute_hooks,
+    _format_hook_failures,
     _get_conftest_hook_layers,
     _resolve_final_hooks,
+    _run_hooks_by_user,
     _run_teardown_phase,
 )
 
@@ -23,6 +26,10 @@ class _SilentLogger:
     def log_error(self, message, user_key=None):
         """兼容 log_error(user_key=...)"""
         pass
+
+    def mark_calls_failed(self, *args, **kwargs):
+        """测试失败时 conftest 的 makereport 钩子会回查日志；这里没有可标记的调用。"""
+        return []
 
 
 def test_mixed_dict_and_add_hooks_keep_all_items_in_declared_order():
@@ -830,11 +837,11 @@ def test_run_teardown_phase_priority_runs_before_api_normal(monkeypatch):
 
     monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
 
-    priority_error = _run_teardown_phase(users, hooks_map, "teardown_priority")
-    normal_error = _run_teardown_phase(users, hooks_map, "teardown")
+    priority_errors = _run_teardown_phase(users, hooks_map, "teardown_priority")
+    normal_errors = _run_teardown_phase(users, hooks_map, "teardown")
 
-    assert priority_error is None
-    assert normal_error is None
+    assert priority_errors == []
+    assert normal_errors == []
     assert calls == ["userA:save_trace", "userA_api:cancel_all_meetings", "userA:stop_app"]
 
 
@@ -858,7 +865,7 @@ def test_run_teardown_phase_skips_unused_users(monkeypatch):
 
 
 def test_run_teardown_phase_continues_after_hook_failure(monkeypatch):
-    """单个用户 teardown 失障不阻断其它用户，并返回失障错误。"""
+    """单个用户 teardown 失障不阻断其它用户，并返回全部失障错误。"""
     calls = []
     user_a = _make_phase_user(
         "userA", "web", True, ["stop_app"], calls, fail_on="stop_app"
@@ -872,7 +879,263 @@ def test_run_teardown_phase_continues_after_hook_failure(monkeypatch):
 
     monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
 
-    error = _run_teardown_phase(users, hooks_map, "teardown")
+    errors = _run_teardown_phase(users, hooks_map, "teardown")
 
-    assert isinstance(error, HookFailureError)
-    assert calls == ["userA:stop_app", "userB:leave"]
+    assert [(error.user_key, error.hook_name) for error in errors] == [("userA", "stop_app")]
+    # 两个 UI 用户并行执行，先后顺序不定
+    assert sorted(calls) == ["userA:stop_app", "userB:leave"]
+
+
+def _hook_user(user_key, platform, hook_name, body, used=True):
+    """构造只有一个 do_{hook_name} 方法的假 User，方法体由 body 提供。"""
+
+    class FakeUser:
+        """测试用用户对象。"""
+
+        def __init__(self):
+            self.user_key = user_key
+            self.platform = platform
+            self._used = used
+
+    setattr(FakeUser, f"do_{hook_name}", lambda self: body())
+    return FakeUser()
+
+
+def test_ui_users_hooks_run_in_parallel(monkeypatch):
+    """其它（UI）用户的 hooks 并行执行：两个用户在 hook 里互等对方到达。"""
+    barrier = threading.Barrier(2, timeout=5)
+    reached = []
+
+    def hook():
+        # 串行执行时另一方永远到不了，Barrier 超时抛 BrokenBarrierError
+        barrier.wait()
+        reached.append(1)
+
+    users = {
+        "userA": _hook_user("userA", "web", "login", hook),
+        "userB": _hook_user("userB", "windows", "login", hook),
+    }
+    hooks_map = {user_key: {"setup": ["login"]} for user_key in users}
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    errors = _run_hooks_by_user(
+        list(users.items()), hooks_map, "setup", "setup", stop_on_api_failure=True
+    )
+
+    assert errors == []
+    assert len(reached) == 2
+
+
+def test_api_users_run_first_in_declaration_order(monkeypatch):
+    """API 用户先按声明顺序逐个执行，全部结束后 UI 用户才开始。"""
+    events = []
+
+    def ui_hook():
+        # 两个 UI 用户并行，对方可能已经追加了自己的记录，只看开头的 API 调用
+        assert events[:2] == ["userA_api:create", "userB_api:create"], events
+        events.append("ui")
+
+    users = {
+        "userA": _hook_user("userA", "web", "login", ui_hook),
+        "userA_api": _hook_user("userA_api", "api", "create", lambda: events.append("userA_api:create")),
+        "userB": _hook_user("userB", "mac", "login", ui_hook),
+        "userB_api": _hook_user("userB_api", "api", "create", lambda: events.append("userB_api:create")),
+    }
+    hooks_map = {
+        "userA": {"setup": ["login"]},
+        "userA_api": {"setup": ["create"]},
+        "userB": {"setup": ["login"]},
+        "userB_api": {"setup": ["create"]},
+    }
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    errors = _run_hooks_by_user(
+        list(users.items()), hooks_map, "setup", "setup", stop_on_api_failure=True
+    )
+
+    assert errors == []
+    assert events == ["userA_api:create", "userB_api:create", "ui", "ui"]
+
+
+def test_hooks_within_one_user_keep_declaration_order(monkeypatch):
+    """并行只发生在用户之间：单个用户内的多个 hooks 仍按声明顺序逐个执行。"""
+    calls = []
+    users = {
+        "userA": _make_phase_user("userA", "web", True, ["login", "join", "mute"], calls),
+        "userB": _make_phase_user("userB", "windows", True, ["login", "join", "mute"], calls),
+    }
+    hooks_map = {user_key: {"setup": ["login", "join", "mute"]} for user_key in users}
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    errors = _run_hooks_by_user(
+        list(users.items()), hooks_map, "setup", "setup", stop_on_api_failure=True
+    )
+
+    assert errors == []
+    # 两个用户的调用在共享记录里交错，但各自内部的顺序不变
+    assert [call for call in calls if call.startswith("userA:")] == [
+        "userA:login", "userA:join", "userA:mute",
+    ]
+    assert [call for call in calls if call.startswith("userB:")] == [
+        "userB:login", "userB:join", "userB:mute",
+    ]
+
+
+def test_setup_api_failure_stops_before_ui_hooks(monkeypatch):
+    """API 用户 setup 失障：不再启动后面用户的 setup（数据没准备好，UI 登录没有意义）。"""
+    calls = []
+    users = {
+        "userA": _make_phase_user("userA", "web", True, ["login"], calls),
+        "userA_api": _make_phase_user("userA_api", "api", True, ["create"], calls, fail_on="create"),
+        "userB_api": _make_phase_user("userB_api", "api", True, ["create"], calls),
+    }
+    hooks_map = {
+        "userA": {"setup": ["login"]},
+        "userA_api": {"setup": ["create"]},
+        "userB_api": {"setup": ["create"]},
+    }
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    errors = _run_hooks_by_user(
+        list(users.items()), hooks_map, "setup", "setup", stop_on_api_failure=True
+    )
+
+    assert [(error.user_key, error.hook_name) for error in errors] == [("userA_api", "create")]
+    assert calls == ["userA_api:create"]
+
+
+def test_setup_ui_failures_are_all_collected_after_everyone_finishes(monkeypatch):
+    """UI 用户并行 setup：所有用户都会执行完，失障按用户声明顺序全部汇总。"""
+    calls = []
+    users = {
+        "userA": _make_phase_user("userA", "web", True, ["login"], calls, fail_on="login"),
+        "userB": _make_phase_user("userB", "mac", True, ["login"], calls),
+        "userC": _make_phase_user("userC", "windows", True, ["login"], calls, fail_on="login"),
+    }
+    hooks_map = {user_key: {"setup": ["login"]} for user_key in users}
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    errors = _run_hooks_by_user(
+        list(users.items()), hooks_map, "setup", "setup", stop_on_api_failure=True
+    )
+
+    assert [error.user_key for error in errors] == ["userA", "userC"]
+    assert sorted(calls) == ["userA:login", "userB:login", "userC:login"]
+
+
+def test_teardown_api_failure_does_not_block_other_users(monkeypatch):
+    """teardown 里 API 用户失障不阻断后面的 API 用户和 UI 用户。"""
+    calls = []
+    users = {
+        "userA_api": _make_phase_user(
+            "userA_api", "api", True, ["cancel_all_meetings"], calls, fail_on="cancel_all_meetings"
+        ),
+        "userB_api": _make_phase_user("userB_api", "api", True, ["cancel_all_meetings"], calls),
+        "userA": _make_phase_user("userA", "web", True, ["stop_app"], calls),
+    }
+    hooks_map = {
+        "userA_api": {"teardown": ["cancel_all_meetings"]},
+        "userB_api": {"teardown": ["cancel_all_meetings"]},
+        "userA": {"teardown": ["stop_app"]},
+    }
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    errors = _run_teardown_phase(users, hooks_map, "teardown")
+
+    assert [error.user_key for error in errors] == ["userA_api"]
+    assert calls == [
+        "userA_api:cancel_all_meetings", "userB_api:cancel_all_meetings", "userA:stop_app",
+    ]
+
+
+def test_teardown_order_is_priority_then_api_then_ui_parallel(monkeypatch):
+    """完整 teardown 顺序：+@ 优先级 hook → API 用户 → 其它用户并行。"""
+    barrier = threading.Barrier(2, timeout=5)
+    events = []
+
+    def priority_hook(user_key):
+        events.append(f"priority:{user_key}")
+
+    def stop_app():
+        # 轮到普通 teardown 的 UI 阶段时，优先级 hook 和 API 清理都已完成
+        assert sorted(events) == [
+            "api:userA_api", "api:userB_api", "priority:userA", "priority:userB",
+        ], events
+        barrier.wait()  # 两个 UI 用户并行，串行执行时这里超时
+        events.append("ui_stop")
+
+    users = {
+        "userA": _hook_user("userA", "web", "save_trace", lambda: priority_hook("userA")),
+        "userA_api": _hook_user("userA_api", "api", "cancel_all_meetings", lambda: events.append("api:userA_api")),
+        "userB": _hook_user("userB", "windows", "save_trace", lambda: priority_hook("userB")),
+        "userB_api": _hook_user("userB_api", "api", "cancel_all_meetings", lambda: events.append("api:userB_api")),
+    }
+    for user_key in ("userA", "userB"):
+        setattr(type(users[user_key]), "do_stop_app", lambda self: stop_app())
+    hooks_map = {
+        "userA": {"teardown_priority": ["save_trace"], "teardown": ["stop_app"]},
+        "userA_api": {"teardown": ["cancel_all_meetings"]},
+        "userB": {"teardown_priority": ["save_trace"], "teardown": ["stop_app"]},
+        "userB_api": {"teardown": ["cancel_all_meetings"]},
+    }
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    # 与 fixture 中的调用方式一致：优先级阶段先于普通阶段
+    errors = (
+        _run_teardown_phase(users, hooks_map, "teardown_priority")
+        + _run_teardown_phase(users, hooks_map, "teardown")
+    )
+
+    assert errors == []
+    assert sorted(events[:2]) == ["priority:userA", "priority:userB"]
+    assert events[2:4] == ["api:userA_api", "api:userB_api"]
+    assert events[4:] == ["ui_stop", "ui_stop"]
+
+
+def test_teardown_failures_of_both_phases_are_aggregated(monkeypatch):
+    """优先级阶段和普通阶段的失障一起汇总，都带上失障用户。"""
+    calls = []
+    users = {
+        "userA": _make_phase_user(
+            "userA", "web", True, ["save_trace", "stop_app"], calls, fail_on="stop_app"
+        ),
+        "userA_api": _make_phase_user(
+            "userA_api", "api", True, ["cancel_all_meetings"], calls, fail_on="cancel_all_meetings"
+        ),
+    }
+    hooks_map = {
+        "userA": {"teardown_priority": ["save_trace"], "teardown": ["stop_app"]},
+        "userA_api": {"teardown": ["cancel_all_meetings"]},
+    }
+    monkeypatch.setattr("conftest.ReportLogger.get_current", lambda: _SilentLogger())
+
+    errors = (
+        _run_teardown_phase(users, hooks_map, "teardown_priority")
+        + _run_teardown_phase(users, hooks_map, "teardown")
+    )
+
+    assert [(error.user_key, error.hook_name) for error in errors] == [
+        ("userA_api", "cancel_all_meetings"), ("userA", "stop_app"),
+    ]
+
+
+def test_format_hook_failures_keeps_single_error_text():
+    """单个失障保持原文，与并行化之前的报告文案一致。"""
+    error = HookFailureError("login", ValueError("登录失败"), "setup", "userA")
+
+    assert _format_hook_failures([error]) == str(error)
+    assert _format_hook_failures([]) == ""
+
+
+def test_format_hook_failures_lists_each_failed_user():
+    """多个用户失障时逐条编号并标出用户，报告里能看出是谁失败。"""
+    errors = [
+        HookFailureError("login", ValueError("超时"), "setup", "userA"),
+        HookFailureError("stop_app", ValueError("未找到"), "teardown", "userC"),
+    ]
+
+    lines = _format_hook_failures(errors).splitlines()
+
+    assert len(lines) == 2
+    assert lines[0].startswith("(1/2) 用户 userA: Hook [setup/login] 执行失障: 超时")
+    assert lines[1].startswith("(2/2) 用户 userC: Hook [teardown/stop_app] 执行失障: 未找到")

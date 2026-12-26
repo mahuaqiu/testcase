@@ -10,7 +10,12 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from common.assert_correlation import call_site, exception_summary
-from common.testagent_client import TestagentClient, is_retryable_transport_error
+from common.testagent_client import (
+    DEFAULT_READ_TIMEOUT,
+    WORKER_SYNC_TASK_HARD_TIMEOUT_MS,
+    TestagentClient,
+    is_retryable_transport_error,
+)
 from common.report_logger import ReportLogger
 from common.parallel import (
     CallTask,
@@ -486,7 +491,12 @@ class BaseAW:
             # 哨兵属性：业务方法装饰器据此跳过补拍截图，避免再发 HTTP 请求
             budget_error.budget_exhausted = True
             raise budget_error
-        return {"timeout": remaining_ms}, max(125.0, (deadline - time.monotonic()) + 15.0)
+        # read_timeout 下限取默认读超时：剩余预算再小也要等 Worker 到点强制结束后的响应；
+        # 传给 Worker 的任务超时不超过它的硬上限
+        return (
+            {"timeout": min(remaining_ms, WORKER_SYNC_TASK_HARD_TIMEOUT_MS)},
+            max(float(DEFAULT_READ_TIMEOUT), (deadline - time.monotonic()) + 15.0),
+        )
 
     def _execute_sync(
         self,

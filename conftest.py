@@ -4,9 +4,10 @@
 提供用户资源管理、hooks 执行、失败截图、报告生成等功能。
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 import json
@@ -32,10 +33,11 @@ class HookFailureError(Exception):
 
     用于区分 hook 失障和普通测试失障，便于 fixture 中正确处理流程。
     """
-    def __init__(self, hook_name: str, original_error: Exception, hook_type: str):
+    def __init__(self, hook_name: str, original_error: Exception, hook_type: str, user_key: str = ""):
         self.hook_name = hook_name
         self.original_error = original_error
         self.hook_type = hook_type  # "setup" 或 "teardown"
+        self.user_key = user_key  # 失障用户键，多个用户并行失障时用于区分
         super().__init__(f"Hook [{hook_type}/{hook_name}] 执行失障: {original_error}")
 
 
@@ -221,9 +223,6 @@ def users(request) -> Dict[str, User]:
         except ValueError as e:
             pytest.fail(str(e))
 
-        setup_failed = False
-        setup_error = None
-
         # 逐用户解析最终 hooks；解析出的 app_type 挂到 User 属性，
         # 用例与 AW（含 hook 方法）均通过 user.app_type 读取
         final_hooks_map: Dict[str, Dict[str, Any]] = {}
@@ -232,38 +231,39 @@ def users(request) -> Dict[str, User]:
             final_hooks_map[user_key] = final_hooks
             user.app_type = final_hooks.get("app_type")
 
+        # 伴生用户 setup hooks 懒执行：首次取 AW 方法时才触发，
+        # 用例未涉及伴生端则全程不执行
+        setup_targets: List[Tuple[str, User]] = []
         for user_key, user in user_instances.items():
-            final_hooks = final_hooks_map[user_key]
-            # 伴生用户 setup hooks 懒执行：首次取 AW 方法时才触发，
-            # 用例未涉及伴生端则全程不执行
             if user._is_companion:
-                setup_hooks = final_hooks.get("setup", [])
+                setup_hooks = final_hooks_map[user_key].get("setup", [])
                 if setup_hooks:
                     user.set_deferred_setup(
                         lambda u=user, hooks=setup_hooks, uid=user_key:
                             _execute_deferred_setup(u, hooks, uid)
                     )
                 continue
-            try:
-                _execute_hooks(
-                    user, final_hooks.get("setup", []), hook_type="setup",
-                    user_key=user_key,
-                )
-            except HookFailureError as e:
-                setup_failed = True
-                setup_error = e
-                break  # setup 失障，停止继续执行其他用户的 setup
+            setup_targets.append((user_key, user))
 
-        if setup_failed:
+        # 执行 setup hooks：API 用户先逐个执行（数据准备），其它用户随后并行执行；
+        # 并行启动后各用户的 setup 都会跑完，全部结束后统一判定失障
+        setup_errors = _run_hooks_by_user(
+            setup_targets, final_hooks_map, "setup", "setup", stop_on_api_failure=True
+        )
+
+        if setup_errors:
+            setup_error_text = _format_hook_failures(setup_errors)
             # 判断是否是连接类错误（连不上 worker）
-            # 连接失败时没必要执行 teardown，只会再等超时
-            is_connection_error = False
-            if setup_error and setup_error.original_error:
-                is_connection_error = is_retryable_transport_error(setup_error.original_error)
+            # 全部是连接错误时没必要执行 teardown，只会再等超时；
+            # 只要有用户不是连接错误，仍执行 teardown 清理资源
+            is_connection_error = all(
+                bool(e.original_error) and is_retryable_transport_error(e.original_error)
+                for e in setup_errors
+            )
 
             if not is_connection_error:
                 # 非连接错误时，执行 teardown 清理资源；
-                # 优先级（+@）hook 最先，之后按 API 用户优先顺序执行普通 teardown
+                # 优先级（+@）hook 最先，之后每个阶段内 API 用户先执行、其它用户并行
                 _run_teardown_phase(
                     user_instances, final_hooks_map, "teardown_priority", only_used=False
                 )
@@ -276,21 +276,21 @@ def users(request) -> Dict[str, User]:
                 keepalive.stop()
             _keepalive_managers.clear()
 
-            _generate_report(request, logger, user_instances, force_failed=True, error_msg=str(setup_error))
+            _generate_report(request, logger, user_instances, force_failed=True, error_msg=setup_error_text)
 
             # 标记用例失障
-            pytest.fail(f"Setup hook 失障: {setup_error}")
+            pytest.fail(f"Setup hook 失障: {setup_error_text}")
 
         yield user_instances
 
         # 执行 teardown hooks - 只对实际使用过的用户
-        # teardown 顺序：优先级（+@）hook 最先，之后 API 用户优先（数据清理），
-        # 其它用户顺序执行
-        teardown_error = (
+        # teardown 顺序：优先级（+@）hook 最先，之后每个阶段内 API 用户先逐个执行
+        # （数据清理），其它用户并行执行；所有失障用户汇总上报
+        teardown_errors = (
             _run_teardown_phase(user_instances, final_hooks_map, "teardown_priority")
-            or _run_teardown_phase(user_instances, final_hooks_map, "teardown")
+            + _run_teardown_phase(user_instances, final_hooks_map, "teardown")
         )
-        teardown_failed = teardown_error is not None
+        teardown_failed = bool(teardown_errors)
 
         # 停止保活
         for user_key, keepalive in _keepalive_managers.items():
@@ -298,8 +298,9 @@ def users(request) -> Dict[str, User]:
         _keepalive_managers.clear()
 
         if teardown_failed:
-            _generate_report(request, logger, user_instances, force_failed=True, error_msg=str(teardown_error))
-            pytest.fail(f"Teardown hook 失障: {teardown_error}")
+            teardown_error_text = _format_hook_failures(teardown_errors)
+            _generate_report(request, logger, user_instances, force_failed=True, error_msg=teardown_error_text)
+            pytest.fail(f"Teardown hook 失障: {teardown_error_text}")
         else:
             _generate_report(request, logger, user_instances)
 
@@ -780,35 +781,20 @@ def _generate_report(
     _test_results.pop(request.node.nodeid, None)
 
 
-def _sort_users_for_teardown(user_instances: Dict[str, User]):
-    """teardown 执行顺序排序：API 用户优先，其它用户保持原顺序。
-
-    API 用户通常负责数据清理（如 cancel_all_meetings），需先于 UI 用户的
-    stop_app 执行，避免先关闭应用再做数据清理的不合理顺序。
-
-    Args:
-        user_instances: 用户资源字典。
-
-    Returns:
-        排序后的 (user_key, user) 列表，API 用户在前，其它用户按原顺序在后。
-    """
-    api_users = [(uid, u) for uid, u in user_instances.items() if u.platform == "api"]
-    other_users = [(uid, u) for uid, u in user_instances.items() if u.platform != "api"]
-    return api_users + other_users
-
-
 def _run_teardown_phase(
     user_instances: Dict[str, User],
     final_hooks_map: Dict[str, Dict[str, Any]],
     hooks_key: str,
     only_used: bool = True,
-) -> Optional[HookFailureError]:
+) -> List[HookFailureError]:
     """执行一个 teardown 阶段（teardown_priority 或 teardown）。
 
     优先级阶段（"+@hook" 解析结果）先于普通阶段调用，使优先级 hook
-    插队到包括 API 用户在内的所有普通 teardown 之前。用户顺序沿用
-    API 用户优先排序；单个用户 hook 失障不阻断其它用户，返回最后
-    一个失障错误（无失障返回 None）。
+    插队到包括 API 用户在内的所有普通 teardown 之前。阶段内 API 用户先
+    逐个执行，其它用户并行执行；单个用户 hook 失障不阻断其它用户。
+
+    API 用户通常负责数据清理（如 cancel_all_meetings），需先于 UI 用户的
+    stop_app 执行，避免先关闭应用再做数据清理的不合理顺序。
 
     Args:
         user_instances: 用户资源字典。
@@ -817,22 +803,132 @@ def _run_teardown_phase(
         only_used: True 时跳过未被使用过的用户（setup 失障清理路径不过滤）。
 
     Returns:
-        最后一个 HookFailureError，全部成功时为 None。
+        全部 HookFailureError，按用户声明顺序；全部成功时为空列表。
     """
-    error: Optional[HookFailureError] = None
-    for user_key, user in _sort_users_for_teardown(user_instances):
+    targets: List[Tuple[str, User]] = []
+    for user_key, user in user_instances.items():
         # only_used：普通路径只执行使用过的用户；伴生用户额外收紧：
         # 未使用的伴生端全程不动作（含 setup 失障清理路径）
         if not user._used and (only_used or user._is_companion):
             continue
-        hooks = final_hooks_map.get(user_key, {}).get(hooks_key, [])
-        if not hooks:
+        targets.append((user_key, user))
+    return _run_hooks_by_user(targets, final_hooks_map, hooks_key, "teardown", stop_on_api_failure=False)
+
+
+def _run_hooks_by_user(
+    targets: List[Tuple[str, User]],
+    final_hooks_map: Dict[str, Dict[str, Any]],
+    hooks_key: str,
+    hook_type: str,
+    *,
+    stop_on_api_failure: bool,
+) -> List[HookFailureError]:
+    """执行一批用户的同名 hooks：API 用户先逐个执行，其它用户随后并行执行。
+
+    并行只发生在用户之间：每个用户一个线程，线程内该用户的 hooks 按声明
+    顺序逐个执行，与串行时一致。
+
+    API 用户在当前线程按顺序执行。stop_on_api_failure=True（setup）时任一
+    API 用户失障即返回，不再启动后面的 hooks；False（teardown）时单个用户
+    失障不阻断其它用户。其它用户一旦并行启动都会执行完毕，结束后汇总全部
+    失障错误再统一判定。
+
+    Args:
+        targets: 待执行的 (user_key, user) 列表。
+        final_hooks_map: 用户键到最终 hooks 的映射。
+        hooks_key: "setup" / "teardown_priority" / "teardown"。
+        hook_type: hook 类型（"setup" 或 "teardown"），用于异常信息。
+        stop_on_api_failure: API 用户失障时是否立即返回。
+
+    Returns:
+        全部 HookFailureError，按用户声明顺序；全部成功时为空列表。
+    """
+    api_targets: List[Tuple[str, User]] = []
+    other_targets: List[Tuple[str, User]] = []
+    for user_key, user in targets:
+        if not final_hooks_map.get(user_key, {}).get(hooks_key, []):
             continue
-        try:
-            _execute_hooks(user, hooks, hook_type="teardown", user_key=user_key)
-        except HookFailureError as e:
-            error = e
-    return error
+        if user.platform == "api":
+            api_targets.append((user_key, user))
+        else:
+            other_targets.append((user_key, user))
+
+    errors: List[HookFailureError] = []
+    for user_key, user in api_targets:
+        error = _run_user_hooks(user_key, user, final_hooks_map, hooks_key, hook_type)
+        if error is not None:
+            errors.append(error)
+            if stop_on_api_failure:
+                return errors
+    errors.extend(_run_hooks_parallel(other_targets, final_hooks_map, hooks_key, hook_type))
+    return errors
+
+
+def _run_hooks_parallel(
+    targets: List[Tuple[str, User]],
+    final_hooks_map: Dict[str, Dict[str, Any]],
+    hooks_key: str,
+    hook_type: str,
+) -> List[HookFailureError]:
+    """多个用户的 hooks 并行执行，每个用户一个线程。
+
+    单个用户失障不影响其它用户；所有用户结束后返回全部失障错误
+    （按用户声明顺序）。只有一个用户时直接在当前线程执行。
+    """
+    if not targets:
+        return []
+    if len(targets) == 1:
+        user_key, user = targets[0]
+        error = _run_user_hooks(user_key, user, final_hooks_map, hooks_key, hook_type)
+        return [error] if error is not None else []
+
+    # 并行线程没有主线程的日志收集器，显式绑定到各线程让 AW 日志写进同一份报告
+    logger = ReportLogger.get_current()
+    errors: Dict[str, HookFailureError] = {}
+    with ThreadPoolExecutor(max_workers=len(targets), thread_name_prefix="hooks-parallel") as executor:
+        futures = [
+            (
+                user_key,
+                executor.submit(
+                    _run_user_hooks, user_key, user, final_hooks_map, hooks_key, hook_type, logger
+                ),
+            )
+            for user_key, user in targets
+        ]
+        for user_key, future in futures:
+            error = future.result()
+            if error is not None:
+                errors[user_key] = error
+    return [errors[user_key] for user_key, _ in targets if user_key in errors]
+
+
+def _run_user_hooks(
+    user_key: str,
+    user: User,
+    final_hooks_map: Dict[str, Dict[str, Any]],
+    hooks_key: str,
+    hook_type: str,
+    logger: Optional[ReportLogger] = None,
+) -> Optional[HookFailureError]:
+    """在当前线程按顺序执行单个用户的 hooks，失障时返回错误而不抛出。"""
+    if logger is not None:
+        ReportLogger.set_current(logger)
+    hooks = final_hooks_map.get(user_key, {}).get(hooks_key, [])
+    try:
+        _execute_hooks(user, hooks, hook_type=hook_type, user_key=user_key)
+    except HookFailureError as e:
+        return e
+    return None
+
+
+def _format_hook_failures(errors: List[HookFailureError]) -> str:
+    """把 hooks 失障错误拼成用例失败信息：单个保持原文，多个逐条编号并标出用户。"""
+    if len(errors) <= 1:
+        return "\n".join(str(error) for error in errors)
+    return "\n".join(
+        f"({index + 1}/{len(errors)}) 用户 {error.user_key}: {error}"
+        for index, error in enumerate(errors)
+    )
 
 
 def _execute_hooks(
@@ -906,7 +1002,7 @@ def _execute_hooks(
                         break
                     else:
                         logger.log_error(f"Hook 执行失障 [{hook_name}]: {e}", user_key=user_key)
-                        raise HookFailureError(hook_name, e, hook_type)
+                        raise HookFailureError(hook_name, e, hook_type, user_key or "")
 
 
 def _invoke_hook(method, hook_arg) -> None:

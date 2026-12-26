@@ -43,32 +43,33 @@ def test_budget_passed_as_config_and_read_timeout():
     aw = BudgetAW(client, make_user())
 
     try:
-        set_deadline(time.monotonic() + 60)  # 60+15=75 < 125，read_timeout 取下限 125
+        set_deadline(time.monotonic() + 60)  # 60+15=75 < 130，read_timeout 取下限 130
         aw.ocr_click("登录")
     finally:
         set_deadline(None)
 
     _, kwargs = client.execute.call_args
     assert 55000 <= kwargs["config"]["timeout"] <= 60000  # 剩余毫秒
-    assert kwargs["timeout"] == 125.0  # max(125, 60+15)
+    assert kwargs["timeout"] == 130.0  # max(130, 60+15)
 
 
 def test_budget_extends_read_timeout_over_default():
-    """剩余预算超过默认 read_timeout 时按预算放大。"""
+    """剩余预算超过默认 read_timeout 时按预算放大；传给 Worker 的任务超时封顶在它的硬上限。"""
     client = Mock()
     client.execute.return_value = ok_result()
     aw = BudgetAW(client, make_user())
 
     try:
-        set_deadline(time.monotonic() + 200)  # 200+15=215 > 125
+        set_deadline(time.monotonic() + 200)  # 200+15=215 > 130
         aw.ocr_click("登录")
     finally:
         set_deadline(None)
 
     _, kwargs = client.execute.call_args
-    assert 190000 <= kwargs["config"]["timeout"] <= 200000
+    # Worker 对同步任务的总超时有 125 秒硬上限：多传不会多等，只会触发它的超上限告警
+    assert kwargs["config"]["timeout"] == 125000
     # Windows 上 time.monotonic() 分辨率约 15ms，两次读数可能相同，浮点舍入会让结果略高于 215
-    assert 125.0 < kwargs["timeout"] <= 215.0 + 1e-6
+    assert 130.0 < kwargs["timeout"] <= 215.0 + 1e-6
 
 
 def test_no_budget_outside_parallel():
@@ -153,7 +154,7 @@ def test_budget_passed_for_exist_ops():
 
     _, kwargs = client.execute.call_args
     assert 55000 <= kwargs["config"]["timeout"] <= 60000  # 剩余毫秒
-    assert kwargs["timeout"] == 125.0  # max(125, 60+15)
+    assert kwargs["timeout"] == 130.0  # max(130, 60+15)
 
 
 def test_exhausted_budget_raises_for_exist_ops():

@@ -12,6 +12,15 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+# 读取响应超时（秒）：比 Worker 同步任务的硬超时（125 秒）多 5 秒。Worker 到点
+# 会强制结束任务并返回结构化的超时结果，客户端多等这 5 秒才能收到响应，
+# 而不是自己先报"读取超时"。
+DEFAULT_READ_TIMEOUT = 130
+
+# Worker 同步任务（/task/execute）总超时的硬上限（毫秒）。并行执行时传给 Worker 的
+# 剩余预算超过它就只传它：Worker 反正会按上限执行，多传只会触发它的超上限告警。
+WORKER_SYNC_TASK_HARD_TIMEOUT_MS = 125_000
+
 _CONNECTION_ERROR_MARKERS = (
     "Connection aborted",
     "RemoteDisconnected",
@@ -55,7 +64,7 @@ class TestagentClient:
     Args:
         base_url: Worker 服务地址，默认 http://localhost:8080。
         connect_timeout: TCP 连接超时（秒），默认 30。
-        read_timeout: 读取响应超时（秒），默认 125。
+        read_timeout: 读取响应超时（秒），默认 130（见 DEFAULT_READ_TIMEOUT）。
 
     Example:
         client = TestagentClient("http://localhost:8080")
@@ -71,7 +80,7 @@ class TestagentClient:
         self,
         base_url: str = "http://localhost:8080",
         connect_timeout: int = 30,
-        read_timeout: int = 125,
+        read_timeout: int = DEFAULT_READ_TIMEOUT,
     ):
         self.base_url = base_url.rstrip("/")
         self.connect_timeout = connect_timeout
