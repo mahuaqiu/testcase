@@ -1188,7 +1188,7 @@ components:
         screenshot:
           type: boolean
           default: false
-          description: "是否在该动作完成后附加截图附件"
+          description: "动作成功后是否附带一张整屏截图（JPEG base64，写入该动作结果的 screenshot 字段）。视角与失败截图一致；仅动作成功时附带，失败时见 TaskResult.error_screenshot。截图只随响应返回，不生成 artifact"
         value:
           oneOf:
             - type: string

@@ -27,6 +27,7 @@ from common.parallel import (
 )
 from common import utils
 from common.utils import load_image_as_base64
+from common.runtime import is_debug_mode
 from common.user import PLATFORMS_NEED_DEVICE_ID
 
 if TYPE_CHECKING:
@@ -1380,6 +1381,12 @@ class BaseAW:
 
     # ── 执行包装层 ─────────────────────────────────────────
 
+    @staticmethod
+    def _mark_debug_screenshot(action_data: Dict[str, Any]) -> None:
+        """debug 模式下给动作带上 screenshot 标志，Worker 在动作成功后补一张整屏截图。"""
+        if is_debug_mode():
+            action_data["screenshot"] = True
+
     def _exec(
         self,
         action_type: str,
@@ -1392,6 +1399,7 @@ class BaseAW:
         收集模式下返回 PendingCall，使用时会抛 ParallelCallError。
         """
         full_action_data = {"action_type": action_type, **action_data}
+        self._mark_debug_screenshot(full_action_data)
         result = self._execute_with_log(action_type, full_action_data, log_args, window=window)
         # 收集模式下返回 PendingCall，块内消费时抛 ParallelCallError
         if result is None:
@@ -1404,6 +1412,7 @@ class BaseAW:
         收集模式下返回 PendingCall，使用时会抛 ParallelCallError。
         """
         full_action_data = {"action_type": action_type, **action_data}
+        self._mark_debug_screenshot(full_action_data)
         result = self._execute_exist_check(action_type, full_action_data, log_args, window=window)
         # 收集模式下返回 PendingCall，块内消费时抛 ParallelCallError
         if result is None:

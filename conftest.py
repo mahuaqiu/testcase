@@ -13,7 +13,7 @@ import pytest
 import json
 
 from common.config_loader import ConfigLoader
-from common.runtime import get_config, get_exe_param, set_exe_param
+from common.runtime import get_config, get_exe_param, is_debug_mode, set_exe_param
 from common.testagent_client import is_retryable_transport_error
 from common.user_manager import UserManager
 from common.user import User
@@ -23,6 +23,7 @@ from common.keepalive import KeepAliveManager
 from common.assert_correlation import assert_description, failing_assert, failing_user_key
 from common.report_logger import ReportLogger
 from common.report_generator import HTMLReportGenerator
+from common.debug_report import generate_debug_report
 from common.utils import load_image_as_base64
 
 
@@ -762,20 +763,39 @@ def _generate_report(
     # 将申请到的用户设备类型传给报告，避免仅依赖 AW 日志推断用户平台。
     # API 用户仅在实际使用过时才写入报告，避免出现“未调用的 userB_api”。
     report_user_details = _build_report_user_details(user_instances)
+    case_title = request.instance.__doc__ or "" if hasattr(request, "instance") and request.instance else ""
+    report_status = "passed" if result["passed"] else "failed"
 
     HTMLReportGenerator.generate(
         report_path=report_path,
         case_name=request.node.name,
-        case_title=request.instance.__doc__ or "" if hasattr(request, "instance") and request.instance else "",
+        case_title=case_title,
         logs=logger.get_logs(),
         duration_ms=logger.get_duration(),
-        status="passed" if result["passed"] else "failed",
+        status=report_status,
         error_msg=result["error_msg"],
         is_api_failure=logger.is_api_failure(),
         user_details=report_user_details,
         error_user_key=result.get("error_user_key", ""),
         suppress_error_box=result.get("suppress_error_box", False),
     )
+
+    # debug 模式：额外生成分步截图报告。它只是调试辅助，失败只提示，不影响正常报告
+    if is_debug_mode():
+        try:
+            debug_path = generate_debug_report(
+                report_dir=report_dir,
+                case_name=request.node.name,
+                case_title=case_title,
+                logs=logger.get_logs(),
+                duration_ms=logger.get_duration(),
+                status=report_status,
+                error_msg=result["error_msg"],
+                user_details=report_user_details,
+            )
+            print(f"\n[debug] 分步截图报告: {debug_path}")
+        except Exception as e:
+            print(f"\n[警告] debug 报告生成失败: {e}")
 
     # 清理测试结果
     _test_results.pop(request.node.nodeid, None)

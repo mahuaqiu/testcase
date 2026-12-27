@@ -21,6 +21,8 @@
   teardown 增量写 `"+@x"` 可插队到所有普通 teardown（含 API 用户）之前执行
 - **配置读取**：用例/AW/目录 conftest 一律 `from common.runtime import get_config,
   get_exe_param`，不要 `from conftest import`（模块名冲突）
+- **debug 模式**：`--exeParam='{"debug": true}'` 开启，每个原子操作带整屏截图，用例结束
+  额外生成 `<用例名>.debug.html` 分步报告（仅本地调试，详见 AGENTS.md 5.7）
 
 ## 最小用例骨架
 
@@ -50,6 +52,7 @@ class TestClass:
 | AW 层编码规范（BaseAW 便捷方法） | 三 |
 | testcase 层编码规范 | 四 |
 | 用户资源管理（User 代理 / namespace / exeParam） | 五 |
+| debug 模式（分步截图报告） | 5.7 |
 | 并行执行模式（parallel） | 六 |
 | Hooks 配置（分层覆盖 / app_type / 目录 conftest） | 七 |
 | API AW 模块（BaseApiAW） | 八 |

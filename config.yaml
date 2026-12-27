@@ -68,3 +68,9 @@ testagent:
 feature_map:
   path: "D:\\code\\feature-map"   # 本地克隆路径，消费前先 git pull
   default_version: "latest"       # 测试输入未指明版本时，用根 INDEX 标注的最新版本
+
+# debug 模式：默认关闭。开启后每个原子操作成功时让 Worker 补一张整屏截图，用例结束
+# 时在正常报告旁额外生成一份分步截图报告（<用例名>.debug.html + 同名图片文件夹）。
+# 只用于本地调试：每步多一次截图会拖慢执行；依赖 Worker 支持动作的 screenshot 标志。
+# 临时开启：pytest ... --exeParam='{"debug": true}'
+debug: false

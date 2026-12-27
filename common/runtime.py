@@ -30,3 +30,8 @@ def set_exe_param(exe_param: Dict[str, Any]) -> None:
     """写入 exeParam 参数（pytest_configure 解析后调用）。"""
     global _exe_param
     _exe_param = exe_param or {}
+
+
+def is_debug_mode() -> bool:
+    """debug 模式是否开启（config.yaml 的 debug，可被 --exeParam 的 {"debug": true} 覆盖）。"""
+    return bool(get_config().get("debug", False))
